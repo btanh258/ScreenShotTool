@@ -278,24 +278,21 @@ def _quiet_remove(path):
 # the pid: the move failing is the exact condition it needs to wait for, and it
 # keeps retrying only until the process lets go of the file.
 _UPDATE_SCRIPT = r"""@echo off
-setlocal
-set "OLD={old}"
-set "NEW={new}"
+setlocal DisableDelayedExpansion
 set /a tries=0
 :retry
 set /a tries+=1
-move /y "%NEW%" "%OLD%" >nul 2>&1
+move /y "%SST_NEW_EXE%" "%SST_CURRENT_EXE%" >nul 2>&1
 if not errorlevel 1 goto swapped
 if %tries% GEQ 120 goto failed
 ping -n 2 127.0.0.1 >nul
 goto retry
 :failed
-start "" "%OLD%"
+start "" "%SST_CURRENT_EXE%"
 del "%~f0" >nul 2>&1
 exit /b 1
 :swapped
-del "%NEW%" >nul 2>&1
-start "" "%OLD%"
+start "" "%SST_CURRENT_EXE%"
 del "%~f0" >nul 2>&1
 exit /b 0
 """
@@ -320,43 +317,34 @@ def apply_update(new_path, current_exe, relaunch=True):
     return _apply_exe_update(new_path, current_exe, relaunch)
 
 
-def _launch_helper(script, helper_name):
-    """Write ``script`` to a .bat in %TEMP% and launch it hidden, or None."""
-    helper = os.path.join(tempfile.gettempdir(), helper_name)
+def _apply_exe_update(new_exe, current_exe, relaunch=True):
+    """Swap the onefile EXE and launch it as an independent PyInstaller process."""
+    script = _UPDATE_SCRIPT
+    if not relaunch:
+        script = script.replace('start "" "%SST_CURRENT_EXE%"', "rem no relaunch")
+    helper = None
     try:
-        with open(helper, "w", encoding="utf-8", newline="\r\n") as handle:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="ascii",
+                                         prefix="sst-update-", suffix=".bat", delete=False) as handle:
+            helper = Path(handle.name)
             handle.write(script)
-    except OSError:
-        log.exception("Could not write the update helper")
-        return None
-
-    flags = 0
-    for name in ("CREATE_NO_WINDOW", "CREATE_NEW_PROCESS_GROUP"):
-        flags |= getattr(subprocess, name, 0)
-    try:
+        # cmd and both of its restart branches inherit this environment. The
+        # old bootloader may remove its _MEI directory as soon as we exit.
+        env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1",
+               "SST_CURRENT_EXE": current_exe, "SST_NEW_EXE": new_exe}
         subprocess.Popen(
-            ["cmd", "/c", helper],
-            creationflags=flags,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            ["cmd", "/d", "/c", helper.name], cwd=str(helper.parent), env=env,
+            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             close_fds=True,
         )
     except OSError:
-        log.exception("Could not launch the update helper")
+        log.exception("Could not launch the onefile update helper")
+        if helper is not None:
+            _quiet_remove(helper)
         return None
-    return helper
-
-
-def _apply_exe_update(new_exe, current_exe, relaunch=True):
-    """Onefile path: swap the exe file once this process has exited."""
-    script = _UPDATE_SCRIPT.format(old=current_exe, new=new_exe)
-    if not relaunch:
-        script = script.replace('start "" "%OLD%"', "rem no relaunch")
-    helper = _launch_helper(script, "screenshotool_update.bat")
-    if helper:
-        log.info("Update helper launched to replace %s", current_exe)
-    return helper
+    log.info("Update helper launched to replace %s", current_exe)
+    return str(helper)
 
 
 # The helper only moves the two PyInstaller components. Other files next to

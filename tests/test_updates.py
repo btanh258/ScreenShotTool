@@ -279,14 +279,15 @@ class UpdateInstallTests(unittest.TestCase):
             helper = ui_updates.apply_update(new, old, relaunch=False)
         self.assertIsNotNone(helper)
         self.assertTrue(Path(helper).is_file())
-        script = Path(helper).read_text(encoding="utf-8")
-        self.assertIn(str(old), script)
-        self.assertIn(str(new), script)
+        self.addCleanup(Path(helper).unlink, missing_ok=True)
+        self.assertEqual(popen.call_args.kwargs["env"]["SST_CURRENT_EXE"], str(old))
+        self.assertEqual(popen.call_args.kwargs["env"]["SST_NEW_EXE"], str(new))
         popen.assert_called_once()
+        self.assertEqual(popen.call_args.kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
 
     def test_the_helper_restarts_the_binary_and_cleans_up(self):
         template = ui_updates._UPDATE_SCRIPT
-        self.assertIn('start "" "%OLD%"', template)
+        self.assertIn('start "" "%SST_CURRENT_EXE%"', template)
         self.assertIn("goto retry", template)
         self.assertIn('del "%~f0"', template)
         # An unbounded retry would spin forever if a virus scanner held the file.

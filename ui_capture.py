@@ -93,6 +93,8 @@ def _import_optional_dependencies():
     if _optional_imported:
         return
     _optional_imported = True
+    # Set before importing cv2, which can initialize NumPy and its BLAS pool.
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
     if mss is None:
         try:
             import mss as _mss_module
@@ -153,43 +155,53 @@ def _default_resource_path(relative_path):
     return os.path.join(base_path, relative_path)
 
 
-def _default_send_to_clipboard(image):
-    """Publish PNG *and* CF_DIB, retrying transient clipboard locks.
+def encode_png(image):
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    return buffer.getvalue()
 
-    Mirrors ``ScreenShotTool.send_to_clipboard`` so the module stays usable on
-    its own; the application normally injects its own writer.
-    """
+
+def _default_send_to_clipboard(image, png_data=None):
     try:
         import win32clipboard
-    except Exception:
+    except ImportError:
         log.warning("Clipboard unavailable: pywin32 not installed")
         return False
-    rgba = image.convert("RGBA")
-    output_png = io.BytesIO()
-    rgba.save(output_png, "PNG")
+    return write_clipboard(image, win32clipboard, png_data)
+
+
+def write_clipboard(image, clipboard, png_data=None):
+    """Publish PNG and white-backed CF_DIB, retrying transient clipboard locks."""
+    if image.mode == "RGB":
+        bg = image
+        if png_data is None:
+            png_data = encode_png(image)
+    else:
+        rgba = image.convert("RGBA")
+        if png_data is None:
+            png_data = encode_png(rgba)
+        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+        bg.paste(rgba, mask=rgba.getchannel("A"))
     output_bmp = io.BytesIO()
-    bg = Image.new("RGB", rgba.size, (255, 255, 255))
-    bg.paste(rgba, mask=rgba.getchannel("A"))
     bg.save(output_bmp, "BMP")
-    png_data = output_png.getvalue()
     bmp_data = output_bmp.getvalue()[14:]
     last_error = None
     for _ in range(4):
         opened = False
         try:
-            win32clipboard.OpenClipboard()
+            clipboard.OpenClipboard()
             opened = True
-            win32clipboard.EmptyClipboard()
-            win32clipboard.SetClipboardData(
-                win32clipboard.RegisterClipboardFormat("PNG"), png_data)
-            win32clipboard.SetClipboardData(win32clipboard.CF_DIB, bmp_data)
+            clipboard.EmptyClipboard()
+            clipboard.SetClipboardData(
+                clipboard.RegisterClipboardFormat("PNG"), png_data)
+            clipboard.SetClipboardData(clipboard.CF_DIB, bmp_data)
             return True
         except Exception as exc:
             last_error = exc
             time.sleep(0.05)
         finally:
             if opened:
-                win32clipboard.CloseClipboard()
+                clipboard.CloseClipboard()
     log.warning("Clipboard unavailable: %s", last_error)
     return False
 
@@ -248,10 +260,11 @@ class SnippingTool:
 
     def __init__(self, root, *, resource_path=None, send_to_clipboard=None,
                  open_editor=None, keyboard_module=None, on_capture_stored=None,
-                 on_pin=None):
+                 on_pin=None, history=None):
         self.root = root
         self._resource_path = resource_path or _default_resource_path
-        self._send_to_clipboard = send_to_clipboard or _default_send_to_clipboard
+        self._send_to_clipboard = send_to_clipboard
+        self._history = history
         self._open_editor = open_editor
         self._keyboard = _resolve_keyboard(keyboard_module)
         # Called with every finished capture, before the toast appears; the
@@ -461,7 +474,7 @@ class SnippingTool:
                 f"{monitor.get('left', 0):+d}{monitor.get('top', 0):+d}"
             )
         except Exception as exc:
-            self.is_active = False
+            self.cancel_snip()
             log.exception("Screen capture failed")
             messagebox.showerror("Không thể chụp màn hình", str(exc), parent=self.root)
             return
@@ -566,10 +579,15 @@ class SnippingTool:
         self.current_auto_rect = None
         self.clicked_auto_rect = None
         self._selection_rect = None
+        self._mag_key = None
         self._release_escape_hook()
         self.canvas.delete("all")
+        self.full_img = None
         self.tk_dark = None
         self._dim_photo = None
+        self.tk_sel = None
+        self.tk_auto_sel = None
+        self.tk_mag = None
         try:
             self.root.withdraw()
         except tk.TclError:
@@ -734,7 +752,6 @@ class SnippingTool:
 
         # -- the selection itself -------------------------------------------
         self.tk_sel = ImageTk.PhotoImage(self.full_img.crop((rx1, ry1, rx2, ry2)))
-        self.canvas.image_sel = self.tk_sel  # pin the PhotoImage
         self.canvas.create_image(rx1, ry1, anchor="nw", image=self.tk_sel,
                                  tags="selection")
         self.canvas.create_rectangle(rx1, ry1, rx2, ry2,
@@ -771,7 +788,6 @@ class SnippingTool:
             return
         self.tk_auto_sel = ImageTk.PhotoImage(
             self.full_img.crop((hx1, hy1, hx2, hy2)))
-        self.canvas.image_auto_sel = self.tk_auto_sel  # pin the PhotoImage
         self.canvas.create_image(hx1, hy1, anchor="nw", image=self.tk_auto_sel,
                                  tags="auto_selection")
         self.canvas.create_rectangle(hx1, hy1, hx2, hy2,
@@ -831,7 +847,6 @@ class SnippingTool:
                        outline=T.COLORS.border_strong, width=1)
 
         self.tk_mag = ImageTk.PhotoImage(mag_img)
-        self.canvas.image_mag = self.tk_mag  # pin the PhotoImage
 
         pad = 6
         footer_h = 20
@@ -950,10 +965,6 @@ class SnippingTool:
     def finish_snip(self, x1, y1, x2, y2):
         if self.snip_state == 0:
             return
-        self.snip_state = 0
-        self.is_active = False
-        self._release_escape_hook()
-
         if self.full_img is None:
             self.cancel_snip()
             return
@@ -964,28 +975,24 @@ class SnippingTool:
         x1, y1 = max(0, min(x1, full_w)), max(0, min(y1, full_h))
         x2, y2 = max(0, min(x2, full_w)), max(0, min(y2, full_h))
 
-        self.canvas.delete("all")
-        self.tk_dark = None
-        self.current_auto_rect = None
-        self._selection_rect = None
-        self._mag_key = None
+        if x2 - x1 < self.MIN_SIZE or y2 - y1 < self.MIN_SIZE:
+            self.cancel_snip()
+            return
         try:
-            self.root.withdraw()
-            self.root.update()
-        except tk.TclError:
-            pass
-
-        if x2 - x1 >= self.MIN_SIZE and y2 - y1 >= self.MIN_SIZE:
-            cropped_img = self.full_img.crop(
-                (int(x1), int(y1), int(x2), int(y2)))
-            copied = self._send_to_clipboard(cropped_img)
-            # The toast still offers editing if the clipboard was locked.
-            self.show_toast(cropped_img, copied)
-        else:
-            # Below the 10x10 minimum: treat as a cancelled capture.
+            cropped_img = self.full_img.crop((int(x1), int(y1), int(x2), int(y2)))
+        finally:
+            # The crop owns its pixels. Release all full-desktop buffers before
+            # encoding the result or calling anything that can enter Tk again.
             self.cancel_snip()
 
-    def show_toast(self, cropped_img, copied=True):
+        png_data = encode_png(cropped_img)
+        if self._send_to_clipboard is None:
+            copied = _default_send_to_clipboard(cropped_img, png_data)
+        else:
+            copied = self._send_to_clipboard(cropped_img)
+        self.show_toast(cropped_img, copied, png_data=png_data)
+
+    def show_toast(self, cropped_img, copied=True, *, png_data=None):
         """Show the result card, replacing any card still on screen."""
         if self.current_toast is not None:
             try:
@@ -995,15 +1002,18 @@ class SnippingTool:
         # Record the capture before the toast: the toast can be dismissed or the
         # app can exit, and the history is what makes a mistaken capture
         # recoverable after the editor is gone.
-        if self.on_capture_stored is not None:
-            try:
+        try:
+            if self._history is not None:
+                self._history.save(cropped_img, png_data=png_data)
+            if self.on_capture_stored is not None:
                 self.on_capture_stored(cropped_img)
-            except Exception:
-                log.exception("capture history callback failed")
+        except Exception:
+            log.exception("capture history callback failed")
         toast = ResultToast(
             self.root,
             cropped_img,
             copied=copied,
+            png_size=len(png_data) if png_data is not None else None,
             on_open_editor=self._open_editor,
             on_pin=getattr(self, "_pin_image", None),
             resource_path=self._resource_path,
@@ -1032,9 +1042,10 @@ class ResultToast:
     _CONTENT_X = 112
 
     def __init__(self, root, image, *, copied=True, on_open_editor=None,
-                 on_pin=None, resource_path=None, duration=6000):
+                 on_pin=None, resource_path=None, duration=6000, png_size=None):
         self.root = root
         self.image = image
+        self._png_size = png_size
         self.copied = bool(copied)
         self.on_open_editor = on_open_editor
         self.on_pin = on_pin
@@ -1126,6 +1137,9 @@ class ResultToast:
                 pass
         self.window = None
         self.canvas = None
+        self.image = None
+        self._thumb_photo = None
+        self._icon_photo = None
         self._buttons = []
 
     def winfo_exists(self):
@@ -1165,12 +1179,12 @@ class ResultToast:
         """Human-readable encoded size of the capture."""
         if self.image is None:
             return ""
-        try:
-            buffer = io.BytesIO()
-            self.image.save(buffer, "PNG")
-            size = buffer.tell()
-        except Exception:
-            return ""
+        if self._png_size is None:
+            try:
+                self._png_size = len(encode_png(self.image))
+            except Exception:
+                return ""
+        size = self._png_size
         if size >= 1024 * 1024:
             return f"{size / (1024 * 1024):.1f} MB"
         return f"{max(1, round(size / 1024))} KB"

@@ -7,6 +7,13 @@ phiên bản theo [Semantic Versioning](https://semver.org/lang/vi/).
 
 _(chưa có thay đổi)_
 
+## [1.4.5] — 2026-11-30
+
+- Giải phóng ảnh toàn màn hình sau khi chụp hoặc hủy. Ảnh gần đây vẫn lưu vùng đã chọn.
+- Bản EXE tự khởi động lại với thư mục giải nén Python riêng sau khi cập nhật.
+- Gói phát hành bỏ DLL video FFmpeg, giữ OpenCV cho nhận diện vùng trên ảnh tĩnh.
+- Nạp OpenCV khi chụp lần đầu, giới hạn OpenBLAS một luồng, dùng lại ảnh nền khi chỉnh chú thích và mã hóa PNG một lần cho mỗi lần chụp.
+
 ## [1.4.4] — 2026-11-30
 
 - Trình cập nhật giữ nguyên thư mục `.old` có sẵn và các tệp cá nhân cạnh EXE. Nếu cài gói ZIP thất bại giữa chừng, ứng dụng khôi phục EXE và thư viện cũ.
@@ -158,7 +165,8 @@ _(chưa có thay đổi)_
 - Bản phát hành đầu tiên: chụp màn hình bằng `Alt+X`, nhận diện cửa sổ/vùng UI, sao
   chép clipboard, editor có annotation, tray icon, khởi động cùng Windows.
 
-[Chưa phát hành]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.4...HEAD
+[Chưa phát hành]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.5...HEAD
+[1.4.5]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.4...v1.4.5
 [1.4.4]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.3...v1.4.4
 [1.4.3]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.1...v1.4.2

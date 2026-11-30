@@ -24,7 +24,7 @@ ScreenShotTool là công cụ chụp màn hình cho Windows, viết bằng Pytho
 
 ## Tải bản EXE
 
-Bản chạy độc lập nằm ở tab **[Releases](../../releases/latest)** của repository: file `ScreenShotTool-<phiên bản>.zip` chứa thư mục app (dạng onedir, nên dùng) hoặc file `ScreenShotTool.exe` 1 file. Bản mới nhất hiện là **v1.4.4**.
+Bản chạy độc lập nằm ở tab **[Releases](../../releases/latest)** của repository: file `ScreenShotTool-<phiên bản>.zip` chứa thư mục app (dạng onedir, nên dùng) hoặc file `ScreenShotTool.exe` 1 file. Bản mới nhất hiện là **v1.4.5**.
 
 Tải file EXE về máy Windows rồi chạy trực tiếp. Không cần cài Python hoặc các thư viện trong `requirements.txt`. Windows SmartScreen có thể hiển thị cảnh báo vì file chưa được ký số; đây là binary phát hành nội bộ từ repository này.
 
@@ -187,25 +187,14 @@ Bảng màu sáng đã được kiểm tra độ tương phản WCAG AA (chữ c
 
 ## Đóng gói EXE
 
-Lệnh build one-file/windowed bằng PyInstaller:
+Dùng cùng cấu hình với GitHub Actions để tạo cả hai bản Windows. Gói giữ OpenCV để nhận diện vùng ảnh và bỏ DLL video FFmpeg.
 
 ```powershell
-py -m pip install pyinstaller
-py -m PyInstaller --noconfirm --clean --onefile --windowed `
-  --name ScreenShotTool `
-  --icon icon_ScreenShotTool.ico `
-  --add-data "icon_ScreenShotTool.ico;." `
-  --collect-submodules pystray --collect-submodules PIL `
-  --hidden-import win32clipboard --hidden-import win32gui `
-  --hidden-import win32con --hidden-import win32api `
-  --hidden-import pystray._win32 --hidden-import keyboard `
-  --hidden-import cv2 --hidden-import numpy `
-  --hidden-import ui_editor_io --hidden-import ui_updates --hidden-import ui_extras `
-  --exclude-module matplotlib --exclude-module pytest `
-  ScreenShotTool.pyw
+py -3.11 -m pip install -r requirements.txt "pyinstaller>=6.9,<7"
+py -3.11 -m PyInstaller --noconfirm --clean ScreenShotTool.spec
 ```
 
-File tạo ra nằm trong `dist\ScreenShotTool.exe` (~72 MB). Binary này **không** được commit vào git.
+Bản dạng thư mục nằm trong `dist/ScreenShotTool/`. Bản một tệp nằm ở `dist/ScreenShotTool.exe`.
 
 ### Phát hành
 
@@ -263,6 +252,7 @@ Xem [`CHANGELOG.md`](CHANGELOG.md) để có danh sách đầy đủ — mỗi b
 
 | Phiên bản | Thay đổi chính |
 |---|---|
+| **v1.4.5** | Giảm bộ nhớ sau khi chụp, tăng tốc chỉnh chú thích, thu nhỏ gói tải và sửa lỗi DLL khi khởi động lại sau cập nhật |
 | **v1.4.4** | Khôi phục bản cài khi cập nhật lỗi, sửa phím chụp và phím tắt khi mở nhiều ảnh |
 | **v1.4.3** | Hộp thoại Giới thiệu thêm link GitHub bấm được |
 | **v1.4.2** | Sửa lỗi DLL sau cập nhật bằng cách chuyển sang dạng thư mục app (onedir); file exe 1 file chỉ còn làm cầu nối cho bản cũ cập nhật lên |

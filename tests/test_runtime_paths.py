@@ -14,6 +14,7 @@ own logic deciding what to do.
 import json
 import os
 import sys
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,6 +30,29 @@ app = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(app)
 
 from PIL import Image
+
+
+class CaptureDependencyTests(unittest.TestCase):
+    def test_vision_libraries_load_only_on_first_capture_with_one_blas_thread(self):
+        # Test startup in a fresh interpreter. Other UI tests may have already
+        # initialized OpenBLAS, whose thread count is read on first import.
+        code = """
+import os
+import runpy
+import sys
+
+runpy.run_path("ScreenShotTool.pyw", run_name="startup_test")
+assert "cv2" not in sys.modules and "numpy" not in sys.modules
+import ui_capture
+ui_capture._import_optional_dependencies()
+assert os.environ["OPENBLAS_NUM_THREADS"] == "1"
+assert ui_capture._optional_imported
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run([sys.executable, "-c", code], cwd=REPO,
+                                    env={**os.environ, "APPDATA": folder, "OPENBLAS_NUM_THREADS": "4"},
+                                    capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class HotkeyParsingTests(unittest.TestCase):

@@ -51,7 +51,7 @@ class CaptureHistory:
             log.warning("Could not create the capture history folder", exc_info=True)
             return False
 
-    def save(self, image):
+    def save(self, image, *, png_data=None):
         """Store one capture and prune the oldest. Returns the path or None."""
         if not self.ensure_dir():
             return None
@@ -64,7 +64,12 @@ class CaptureHistory:
                 background = Image.new("RGB", image.size, (255, 255, 255))
                 background.paste(image, mask=image.split()[-1])
                 image = background
-            image.save(path, "PNG")
+                png_data = None  # History uses a white background for transparency.
+            if png_data is None:
+                image.save(path, "PNG")
+            else:
+                with open(path, "wb") as output:
+                    output.write(png_data)
         except (OSError, ValueError):
             log.warning("Could not write capture history entry", exc_info=True)
             return None

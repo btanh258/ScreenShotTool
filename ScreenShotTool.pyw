@@ -7,7 +7,6 @@ try:
 except ImportError:
     keyboard = None
 import win32clipboard
-import io
 import ctypes
 import ctypes.wintypes
 import math
@@ -54,18 +53,6 @@ def _setup_logging():
 
 
 
-# Optional dependencies are loaded lazily so the editor remains usable without OpenCV.
-try:
-    import cv2
-    import numpy as np
-except ImportError:
-    cv2 = None
-    np = None
-try:
-    import mss
-except ImportError:
-    mss = None
-
 # Ẩn Console
 if sys.platform == "win32":
     ctypes.windll.user32.ShowWindow(ctypes.windll.kernel32.GetConsoleWindow(), 0)
@@ -82,7 +69,7 @@ except AttributeError:
     RESAMPLE = Image.LANCZOS
 
 APP_NAME = "ScreenShotTool"
-APP_VERSION = "1.4.4"
+APP_VERSION = "1.4.5"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Where the config lives.
@@ -279,33 +266,8 @@ def save_config(cfg):
 
 def send_to_clipboard(image):
     """Publish PNG and CF_DIB, retrying transient clipboard locks."""
-    rgba = image.convert("RGBA")
-    output_png = io.BytesIO()
-    rgba.save(output_png, "PNG")
-    output_bmp = io.BytesIO()
-    bg = Image.new("RGB", rgba.size, (255, 255, 255))
-    bg.paste(rgba, mask=rgba.getchannel("A"))
-    bg.save(output_bmp, "BMP")
-    png_data = output_png.getvalue()
-    bmp_data = output_bmp.getvalue()[14:]
-    last_error = None
-    for _ in range(4):
-        opened = False
-        try:
-            win32clipboard.OpenClipboard()
-            opened = True
-            win32clipboard.EmptyClipboard()
-            win32clipboard.SetClipboardData(win32clipboard.RegisterClipboardFormat("PNG"), png_data)
-            win32clipboard.SetClipboardData(win32clipboard.CF_DIB, bmp_data)
-            return True
-        except Exception as exc:
-            last_error = exc
-            time.sleep(0.05)
-        finally:
-            if opened:
-                win32clipboard.CloseClipboard()
-    logging.warning("Clipboard unavailable: %s", last_error)
-    return False
+    return ui_capture.write_clipboard(image, win32clipboard)
+
 
 # ---------------------------------------------------------------------------
 # Editor shell constants (design tokens come from ui_theme)
@@ -465,6 +427,8 @@ class ImageEditor(EditorExportMixin):
         self.last_mouse_x = -100
         self.last_mouse_y = -100
         self._tk_images = []
+        self._background_source = None
+        self._background_size = None
         self._configure_redraw_id = None
         # Every pending "after" this editor schedules is tracked so destroy can
         # cancel them. An uncancelled timer fires into a dead window, which Tk
@@ -1682,9 +1646,16 @@ class ImageEditor(EditorExportMixin):
         self.offset_x = (cw - w_img) // 2 if cw > w_img else 0
         self.offset_y = (ch - h_img) // 2 if ch > h_img else 0
 
-        scaled_pil = self.pil_image.resize((w_img, h_img), RESAMPLE)
-        self.tk_image = ImageTk.PhotoImage(scaled_pil)
-        self._tk_images.append(self.tk_image)
+        # Pixel edits replace pil_image. Annotation and layout changes can reuse
+        # its Tk bitmap even when the canvas items themselves are rebuilt.
+        size = (w_img, h_img)
+        if self._background_source is not self.pil_image or self._background_size != size:
+            pixels = self.pil_image
+            if size != pixels.size:
+                pixels = pixels.resize(size, RESAMPLE)
+            self.tk_image = ImageTk.PhotoImage(pixels, master=self.canvas)
+            self._background_source = self.pil_image
+            self._background_size = size
         self.canvas.create_image(self.offset_x, self.offset_y, anchor="nw", image=self.tk_image, tags="bg")
         self.canvas.config(scrollregion=(0, 0, max(cw, w_img), max(ch, h_img)))
 
@@ -2823,9 +2794,8 @@ def main():
     app = SnippingTool(
         root,
         resource_path=resource_path,
-        send_to_clipboard=send_to_clipboard,
         open_editor=open_editor_for,
-        on_capture_stored=history.save,
+        history=history,
         on_pin=lambda image: _pin_image(root, image),
     )
 
@@ -2856,17 +2826,15 @@ def main():
                     return
                 tag = release.get("tag") or "(không rõ)"
                 if not ui_updates.is_newer(tag, current):
-                    # Đã là bản mới nhất nhưng vẫn chạy dạng 1 file exe: đề
-                    # nghị chuyển sang dạng thư mục app, vì dạng 1 file hay
-                    # bị lỗi DLL ngay sau khi cập nhật (Defender chặn DLL vừa
-                    # giải nén ra %TEMP%). Chỉ hỏi khi release có file zip.
-                    if (ui_updates.can_self_update()
+                    # Only switch packaging when the ZIP is the same version.
+                    if (ui_updates.parse_version(tag) == ui_updates.parse_version(current)
+                            and ui_updates.can_self_update()
                             and ui_updates.is_onefile_build()
                             and ui_updates.pick_update_zip(release)):
                         answer = messagebox.askyesno(
                             "Chuyển sang dạng thư mục app",
-                            "Bạn đang dùng bản mới nhất (%s), nhưng bản này vẫn chạy dạng 1 file exe — dạng này hay bị lỗi DLL ngay sau khi cập nhật.\n\n"
-                            "Chuyển sang dạng thư mục app (cài vào %%LOCALAPPDATA%%\\ScreenShotTool, không còn lỗi này) ngay bây giờ?"
+                            "Bạn đang dùng bản mới nhất (%s), ở dạng EXE một tệp.\n\n"
+                            "Chuyển sang dạng thư mục app (cài vào %%LOCALAPPDATA%%\\ScreenShotTool) ngay bây giờ?"
                             % current,
                             parent=root)
                         if answer:

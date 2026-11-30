@@ -16,6 +16,7 @@ global keyboard hook.
 
 import importlib.util
 import sys
+import tempfile
 import tkinter as tk
 import unittest
 from pathlib import Path
@@ -139,6 +140,38 @@ class CaptureModuleTests(_TkTestCase):
         )
         self.assertIsNotNone(tool)
 
+    def test_capture_shares_one_png_with_clipboard_history_and_toast(self):
+        import ui_extras
+        clipboard = mock.MagicMock()
+        clipboard.RegisterClipboardFormat.return_value = 50001
+        clipboard.CF_DIB = 8
+        with tempfile.TemporaryDirectory() as directory:
+            history = ui_extras.CaptureHistory(directory)
+            tool = ui_capture.SnippingTool(self.root, keyboard_module=False, history=history)
+            tool.full_img = _sample_image().convert("RGB")
+            expected = tool.full_img.crop((10, 20, 110, 80)).tobytes()
+            tool.snip_state = 1
+            with mock.patch.dict(sys.modules, {"win32clipboard": clipboard}), \
+                    mock.patch.object(Image.Image, "save", autospec=True, side_effect=Image.Image.save) as save:
+                tool.finish_snip(10, 20, 110, 80)
+                toast = tool.current_toast
+                try:
+                    payloads = dict(c.args for c in clipboard.SetClipboardData.call_args_list)
+                    path, = history.entries()
+                    self.assertEqual(Path(path).read_bytes(), payloads[50001])
+                    self.assertTrue(payloads[8])
+                    self.assertEqual(toast._png_size, len(payloads[50001]))
+                    self.assertTrue(toast._image_bytes_label())
+                    formats = [call.args[2] for call in save.call_args_list]
+                    self.assertEqual(formats.count("PNG"), 1)
+                    with Image.open(path) as saved:
+                        self.assertEqual(saved.tobytes(), expected)
+                    self.assertIsNone(tool.full_img)
+                    self.assertEqual(toast.image.tobytes(), expected)
+                finally:
+                    toast.destroy()
+                self.assertIsNone(toast.image)
+
     def test_start_then_cancel_leaves_is_active_false(self):
         """The capture round trip against a fake 200x150 desktop."""
         fake = mock.MagicMock()
@@ -158,9 +191,16 @@ class CaptureModuleTests(_TkTestCase):
                                 "start_snipping() did not set is_active")
                 self.assertIsNotNone(tool.full_img, "start_snipping() captured no image")
                 self.assertEqual(tuple(tool.full_img.size), (200, 150))
+                tool.draw_selection(10, 10, 190, 140)
+                tool._draw_snap_preview((10, 10, 180, 130))
+                tool.update_magnifier(45, 45)
+                for image in (tool.tk_sel, tool.tk_auto_sel, tool.tk_mag):
+                    self.assertIsNotNone(image)
             finally:
                 tool.cancel_snip()
                 self.drain()
+        for field in ("full_img", "tk_dark", "_dim_photo", "tk_sel", "tk_auto_sel", "tk_mag"):
+            self.assertIsNone(getattr(tool, field), field)
         self.assertFalse(tool.is_active, "cancel_snip() left is_active True")
 
     def test_start_snipping_restores_is_active_when_the_grab_fails(self):
@@ -266,6 +306,16 @@ class CaptureModuleTests(_TkTestCase):
         toast._open_editor()
         self.drain()
         self.assertEqual(len(opened), 1, "toast click did not call on_open_editor")
+        self.assertEqual(opened[0].size, (320, 200))
+        self.assertIsNone(toast.image)
+
+    def test_pin_retains_the_crop_after_toast_cleanup(self):
+        pinned = []
+        image = _sample_image()
+        toast = ui_capture.ResultToast(self.root, image, on_pin=pinned.append)
+        toast._pin()
+        self.assertIs(pinned[0], image)
+        self.assertIsNone(toast.image)
 
 
 # ==========================================================================
@@ -539,6 +589,23 @@ class EditorConstructionTests(_TkTestCase):
         self.editor = app.ImageEditor(self.root, _sample_image())
         self.drain()
         self.wait_for_initial_fit()
+
+    def test_background_cache_tracks_image_and_zoom(self):
+        editor = self.editor
+        editor.redraw_all()
+        initial = editor.tk_image
+        editor.shapes.append(dict(type="rect", coords=[2, 3, 12, 13],
+                                  color="#ff0000", width=2, tag="test-rect"))
+        editor.redraw_all()
+        self.assertIs(editor.tk_image, initial)
+        self.assertTrue(editor.canvas.find_withtag("test-rect"))
+        editor.set_zoom(0.5)
+        zoomed = editor.tk_image
+        self.assertIsNot(zoomed, initial)
+        editor.erase_pixels((0, 0, 20, 20))
+        editor.redraw_all()
+        self.assertIsNot(editor.tk_image, zoomed)
+        self.assertEqual(editor.tk_image.width(), int(editor.orig_w * editor.scale))
 
     def test_copy_and_save_follow_the_focused_editor(self):
         first = self.editor

@@ -20,6 +20,7 @@ build/
 dist/
 *.egg-info/
 *.spec
+!ScreenShotTool.spec
 
 # The release binary is published as a GitHub Release asset, not tracked in
 # git: a 72 MB blob in history bloats every clone. Build it with the command
