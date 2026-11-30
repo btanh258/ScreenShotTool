@@ -7,6 +7,13 @@ phiên bản theo [Semantic Versioning](https://semver.org/lang/vi/).
 
 _(chưa có thay đổi)_
 
+## [1.4.4] — 2026-11-30
+
+- Trình cập nhật giữ nguyên thư mục `.old` có sẵn và các tệp cá nhân cạnh EXE. Nếu cài gói ZIP thất bại giữa chừng, ứng dụng khôi phục EXE và thư viện cũ.
+- Khi phím chụp bị ứng dụng khác giữ, người dùng nhận thông báo và có thể đổi phím ngay trong phiên hiện tại.
+- Khi mở nhiều ảnh, các lệnh sao chép, lưu và chỉnh sửa áp dụng cho cửa sổ đang có tiêu điểm.
+- Bản phát hành thủ công kiểm thử và đóng gói đúng commit của tag. Khi bật ký số, workflow kiểm tra chữ ký của EXE bên trong ZIP phát hành.
+
 ## [1.4.3] — 2026-11-24
 
 ### Thay đổi
@@ -151,7 +158,8 @@ _(chưa có thay đổi)_
 - Bản phát hành đầu tiên: chụp màn hình bằng `Alt+X`, nhận diện cửa sổ/vùng UI, sao
   chép clipboard, editor có annotation, tray icon, khởi động cùng Windows.
 
-[Chưa phát hành]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.3...HEAD
+[Chưa phát hành]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.4...HEAD
+[1.4.4]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.3...v1.4.4
 [1.4.3]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.0...v1.4.1

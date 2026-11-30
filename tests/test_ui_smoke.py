@@ -540,6 +540,28 @@ class EditorConstructionTests(_TkTestCase):
         self.drain()
         self.wait_for_initial_fit()
 
+    def test_copy_and_save_follow_the_focused_editor(self):
+        first = self.editor
+        second = app.ImageEditor(self.root, _sample_image((48, 32)))
+        self.drain()
+        for editor in (first, second):
+            editor.save_clipboard = mock.Mock()
+            editor.save_file = mock.Mock()
+        try:
+            for focused in (first, second):
+                focused.canvas.focus_force()
+                self.drain()
+                focused.canvas.event_generate("<Control-c>")
+                focused.canvas.event_generate("<Control-s>")
+                self.drain()
+                focused.save_clipboard.assert_called_once()
+                focused.save_file.assert_called_once()
+                if focused is first:
+                    second.save_clipboard.assert_not_called()
+                    second.save_file.assert_not_called()
+        finally:
+            second.top.destroy()
+
     def wait_for_initial_fit(self, timeout=3.0):
         """Drive Tk until the deferred first-fit has actually run.
 

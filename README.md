@@ -24,7 +24,7 @@ ScreenShotTool là công cụ chụp màn hình cho Windows, viết bằng Pytho
 
 ## Tải bản EXE
 
-Bản chạy độc lập nằm ở tab **[Releases](../../releases/latest)** của repository: file `ScreenShotTool-<phiên bản>.zip` chứa thư mục app (dạng onedir, nên dùng) hoặc file `ScreenShotTool.exe` 1 file. Bản mới nhất hiện là **v1.4.3**.
+Bản chạy độc lập nằm ở tab **[Releases](../../releases/latest)** của repository: file `ScreenShotTool-<phiên bản>.zip` chứa thư mục app (dạng onedir, nên dùng) hoặc file `ScreenShotTool.exe` 1 file. Bản mới nhất hiện là **v1.4.4**.
 
 Tải file EXE về máy Windows rồi chạy trực tiếp. Không cần cài Python hoặc các thư viện trong `requirements.txt`. Windows SmartScreen có thể hiển thị cảnh báo vì file chưa được ký số; đây là binary phát hành nội bộ từ repository này.
 
@@ -107,11 +107,9 @@ Menu khay → **Kiểm tra cập nhật**. Tính năng gọi API công khai củ
 
 Khi có bản mới, tool hỏi rồi **tự tải và thay thế bản cũ**:
 
-1. Tải `ScreenShotTool.exe` của bản mới từ Release vào thư mục tạm, ghi ra file `.part` rồi mới đổi tên — mạng đứt giữa chừng không bao giờ để lại file cụt.
-2. Một script phụ chờ tiến trình hiện tại thoát (Windows khoá file đang chạy nên không thể ghi đè tại chỗ), đổi tên file, khởi động lại tool rồi tự xoá.
-3. Cấu hình trong `%APPDATA%\ScreenShotTool\` không bị đụng tới, nên cài đặt giữ nguyên sau khi cập nhật.
+Bản dạng thư mục tải gói ZIP và chuẩn bị tệp trên cùng ổ đĩa với bản cài. Sau khi ứng dụng thoát, trình cập nhật thay tệp EXE và thư mục `_internal`. Nếu một bước thay thế thất bại, trình cập nhật khôi phục các thành phần cũ. Bản sao lưu được dọn sau khi bản mới đã mở khay hệ thống và xử lý sự kiện giao diện. Các tệp cá nhân cạnh EXE được giữ nguyên.
 
-Nếu tải hoặc thay thế thất bại, bản đang chạy vẫn nguyên vẹn và hộp thoại chỉ rõ file mới nằm ở đâu. Chạy từ mã nguồn (không phải EXE) thì không có gì để thay, nên tool chỉ mở trang Release.
+Bản EXE một tệp tiếp tục nhận bản cập nhật dạng EXE. Khi đã dùng phiên bản mới nhất, bạn có thể chọn chuyển sang bản dạng thư mục. Khi chạy từ mã nguồn, ứng dụng mở trang Release để tải thủ công.
 
 ### Chỉnh sửa ảnh
 
@@ -265,6 +263,7 @@ Xem [`CHANGELOG.md`](CHANGELOG.md) để có danh sách đầy đủ — mỗi b
 
 | Phiên bản | Thay đổi chính |
 |---|---|
+| **v1.4.4** | Khôi phục bản cài khi cập nhật lỗi, sửa phím chụp và phím tắt khi mở nhiều ảnh |
 | **v1.4.3** | Hộp thoại Giới thiệu thêm link GitHub bấm được |
 | **v1.4.2** | Sửa lỗi DLL sau cập nhật bằng cách chuyển sang dạng thư mục app (onedir); file exe 1 file chỉ còn làm cầu nối cho bản cũ cập nhật lên |
 | **v1.4.1** | Tone nâu theo màu icon thay cho tone xanh; sửa Ctrl+Z hoàn tác 2 bước, phím editor F/Delete làm editor không mở được, lỗi sau bước chụp kẹt chế độ chụp, chụp hẹn giờ không hủy được, tải cập nhật không kiểm tra file đủ không |

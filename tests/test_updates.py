@@ -4,6 +4,9 @@ The whole point of this module is that a network problem never reaches the user
 as an error, so most of these tests are about failures resolving quietly.
 """
 import json
+import os
+import subprocess
+import tempfile
 import sys
 import unittest
 import urllib.error
@@ -342,85 +345,88 @@ class OnedirUpdateTests(unittest.TestCase):
         import zipfile
         source = Path(folder) / "app.zip"
         with zipfile.ZipFile(source, "w") as archive:
-            archive.writestr("ScreenShotTool/ScreenShotTool.exe", b"EXE")
+            archive.writestr("ScreenShotTool/ScreenShotTool.exe", b"NEW EXE")
+            archive.writestr("ScreenShotTool/_internal/runtime.dll", b"NEW DLL")
         return source
 
-    def test_dir_update_stages_the_zip_and_swaps_the_folder(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as folder:
-            local_appdata = Path(folder) / "Local"
-            local_appdata.mkdir()
-            current_exe = Path(folder) / "Downloads" / "ScreenShotTool.exe"
-            current_exe.parent.mkdir()
-            current_exe.write_bytes(b"OLD")
-            zip_path = self._make_zip(folder)
-            with mock.patch.object(sys, "frozen", True, create=True), \
-                    mock.patch.object(ui_updates, "is_onefile_build",
-                                      return_value=True), \
-                    mock.patch.dict("os.environ",
-                                    {"LOCALAPPDATA": str(local_appdata)}), \
-                    mock.patch("subprocess.Popen") as popen:
-                helper = ui_updates.apply_update(zip_path, current_exe,
-                                                 relaunch=False)
-            self.assertIsNotNone(helper)
-            popen.assert_called_once()
-            script = Path(helper).read_text(encoding="utf-8")
-            target = str(local_appdata / "ScreenShotTool")
-            self.assertIn(target, script)
-            self.assertIn('move /y "%TARGET%" "%TARGET%.old"', script)
-            self.assertIn("rem no relaunch", script)
-            staged = Path(tempfile.gettempdir()) / "ScreenShotTool-update" \
-                / "ScreenShotTool" / "ScreenShotTool.exe"
-            self.assertTrue(staged.is_file())
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.target = self.folder / "Cài đặt & ảnh"
+        self.target.mkdir()
+        self.exe = self.target / "ScreenShotTool.exe"
+        self.exe.write_bytes(b"OLD EXE")
+        self.runtime = self.target / "_internal"
+        self.runtime.mkdir()
+        (self.runtime / "runtime.dll").write_bytes(b"OLD DLL")
+        self.sibling = self.target.with_name(self.target.name + ".old")
+        self.sibling.mkdir()
+        (self.sibling / "personal.txt").write_text("keep")
+        (self.target / "notes.txt").write_text("keep")
 
-    def test_dir_helper_script_renames_swaps_and_relaunches(self):
-        template = ui_updates._UPDATE_DIR_SCRIPT
-        self.assertIn('move /y "%TARGET%" "%TARGET%.old"', template)
-        self.assertIn('start "" "%TARGET%\\%EXE%"', template)
-        self.assertIn('del "%~f0"', template)
-        # An unbounded retry would spin forever if a virus scanner held the folder.
-        self.assertIn("GEQ", template)
+    def prepare_helper(self, onefile=False):
+        with mock.patch.object(ui_updates, "is_onefile_build", return_value=onefile), \
+                mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.folder)}), \
+                mock.patch("subprocess.Popen") as launch:
+            helper = ui_updates.apply_update(self._make_zip(self.folder), self.exe, relaunch=False)
+        self.assertIsNotNone(helper)
+        args = launch.call_args.args[0].copy()
+        self.assertEqual(args[-2], str(os.getpid()))
+        args[-2] = "0"  # there is no running EXE to wait for in this fixture
+        return Path(helper), args
 
-    def test_dir_update_on_an_onedir_build_replaces_its_own_folder(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as folder:
-            app_dir = Path(folder) / "ScreenShotTool"
-            app_dir.mkdir()
-            current_exe = app_dir / "ScreenShotTool.exe"
-            current_exe.write_bytes(b"OLD")
-            zip_path = self._make_zip(folder)
-            with mock.patch.object(sys, "frozen", True, create=True), \
-                    mock.patch.object(ui_updates, "is_onefile_build",
-                                      return_value=False), \
-                    mock.patch("subprocess.Popen"):
-                helper = ui_updates.apply_update(zip_path, current_exe,
-                                                 relaunch=False)
-            self.assertIsNotNone(helper)
-            script = Path(helper).read_text(encoding="utf-8")
-            self.assertIn(str(app_dir), script)
+    def run_helper(self, args):
+        return subprocess.run(args, capture_output=True, timeout=35,
+                              creationflags=subprocess.CREATE_NO_WINDOW).returncode
 
-    def test_bad_zip_is_refused(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as folder:
-            bad = Path(folder) / "app.zip"
-            bad.write_bytes(b"not a zip")
-            self.assertIsNone(ui_updates.apply_update(
-                bad, Path(folder) / "ScreenShotTool.exe"))
+    def test_installs_on_same_volume_and_preserves_unrelated_files(self):
+        helper, args = self.prepare_helper()
+        self.assertEqual(helper.parent.parent, self.target)
+        self.assertEqual(self.run_helper(args), 0)
+        self.assertEqual(self.exe.read_bytes(), b"NEW EXE")
+        self.assertEqual((self.runtime / "runtime.dll").read_bytes(), b"NEW DLL")
+        self.assertFalse(helper.parent.exists())
+        self.assertEqual((self.sibling / "personal.txt").read_text(), "keep")
+        self.assertEqual((self.target / "notes.txt").read_text(), "keep")
 
-    def test_cleanup_removes_the_old_folder_after_a_swap(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as folder:
-            app_dir = Path(folder) / "ScreenShotTool"
-            old_dir = Path(folder) / "ScreenShotTool.old"
-            old_dir.mkdir()
-            (old_dir / "junk.txt").write_text("old")
-            exe = str(app_dir / "ScreenShotTool.exe")
-            with mock.patch.object(sys, "frozen", True, create=True), \
-                    mock.patch.object(sys, "executable", exe):
-                ui_updates.cleanup_old_app_dir()
-            self.assertFalse(old_dir.exists())
-        # Running from source never touches anything.
-        ui_updates.cleanup_old_app_dir()
+    def test_failed_install_restores_exe_and_runtime(self):
+        helper, args = self.prepare_helper()
+        # Force the last move to fail after both originals have been backed up.
+        (helper.parent / "staged" / "ScreenShotTool" / "ScreenShotTool.exe").unlink()
+        self.assertEqual(self.run_helper(args), 1)
+        self.assertEqual(self.exe.read_bytes(), b"OLD EXE")
+        self.assertEqual((self.runtime / "runtime.dll").read_bytes(), b"OLD DLL")
+        self.assertEqual((self.sibling / "personal.txt").read_text(), "keep")
+
+    def test_onefile_migration_preserves_the_original_directory(self):
+        helper, args = self.prepare_helper(onefile=True)
+        target = self.folder / "ScreenShotTool"
+        self.assertEqual(helper.parent.parent, target)
+        self.assertEqual(self.run_helper(args), 0)
+        self.assertEqual((target / "ScreenShotTool.exe").read_bytes(), b"NEW EXE")
+        self.assertEqual(self.exe.read_bytes(), b"OLD EXE")
+
+    def test_bad_zip_is_refused_before_exit(self):
+        bad = self.folder / "bad.zip"
+        bad.write_bytes(b"not a zip")
+        with mock.patch("subprocess.Popen") as launch:
+            self.assertIsNone(ui_updates.apply_update(bad, self.exe))
+        launch.assert_not_called()
+        self.assertFalse(list(self.target.glob(".sst-update-*")))
+
+    def test_only_acknowledges_the_requested_transaction(self):
+        work = self.target / ".sst-update-example"
+        work.mkdir()
+        with mock.patch.object(sys, "frozen", True, create=True), \
+                mock.patch.object(sys, "executable", str(self.exe)), \
+                mock.patch.dict(os.environ, {"SCREENSHOTTOOL_UPDATE_ID": ""}):
+            ui_updates.confirm_update_start()
+            self.assertFalse((work / "ready").exists())
+            os.environ["SCREENSHOTTOOL_UPDATE_ID"] = work.name
+            ui_updates.confirm_update_start()
+            self.assertTrue((work / "ready").exists())
+        self.assertEqual((self.sibling / "personal.txt").read_text(), "keep")
 
 
 if __name__ == "__main__":

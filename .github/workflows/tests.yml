@@ -7,6 +7,10 @@ on:
   # Reusable: the release workflow calls this so a build can never publish while
   # the suite is red (v1.0.0 shipped with 3 failing tests because nothing gated it).
   workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
 
 # Cancel an in-flight run when the same branch is pushed again: CI here takes
 # about a minute, and only the newest commit matters.
@@ -20,6 +24,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.revision || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -34,7 +40,7 @@ jobs:
       - name: Lint
         # Correctness rules only (see ruff.toml): catches undefined names,
         # unused imports and similar real defects, not formatting taste.
-        run: python -m ruff check .
+        run: python -m ruff check . ScreenShotTool.pyw
 
       - name: Run unit tests
         # The UI tests need a real Tk display. windows-latest provides one, so

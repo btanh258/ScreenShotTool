@@ -9,6 +9,8 @@ something a local screenshot tool should not do without being asked.
 import json
 import logging
 import os
+import re
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -357,61 +359,96 @@ def _apply_exe_update(new_exe, current_exe, relaunch=True):
     return helper
 
 
-# Directory swap for onedir updates. Renaming the app folder fails while the
-# running exe inside it is still locked, so the helper retries the rename
-# (which is also how it waits for the old process to exit), then moves the
-# staged folder into place. The old folder is kept as <dir>.old so a failed
-# swap can still be recovered by hand; the new build deletes it on startup.
-_UPDATE_DIR_SCRIPT = r"""@echo off
-setlocal
-set "TARGET={target}"
-set "STAGING={staging}"
-set "EXE={exe}"
-set /a tries=0
-:retry
-set /a tries+=1
-if exist "%TARGET%" (
-  rd /s /q "%TARGET%.old" >nul 2>&1
-  move /y "%TARGET%" "%TARGET%.old" >nul 2>&1
-  if errorlevel 1 goto wait
+# The helper only moves the two PyInstaller components. Other files next to
+# the executable can belong to the user, including sibling .old directories.
+_DIR_HELPER = r"""param(
+    [string]$Target, [string]$CurrentExe, [int]$OwnerPid, [int]$Relaunch
 )
-move /y "%STAGING%" "%TARGET%" >nul 2>&1
-if errorlevel 1 goto wait
-start "" "%TARGET%\%EXE%"
-del "%~f0" >nul 2>&1
-exit /b 0
-:wait
-if %tries% GEQ 120 goto failed
-ping -n 2 127.0.0.1 >nul
-goto retry
-:failed
-if exist "%TARGET%\%EXE%" start "" "%TARGET%\%EXE%"
-del "%~f0" >nul 2>&1
-exit /b 1
+$ErrorActionPreference = 'Stop'
+$work = $PSScriptRoot
+$staged = Join-Path $work 'staged/ScreenShotTool'
+$backup = Join-Path $work 'previous'
+$exeName = 'ScreenShotTool.exe'
+if ([IO.Path]::GetDirectoryName($CurrentExe) -eq $Target) {
+    $exeName = [IO.Path]::GetFileName($CurrentExe)
+}
+$exe = Join-Path $Target $exeName
+$runtime = Join-Path $Target '_internal'
+$moves = [Collections.Stack]::new()
+$discard = $false
+$locked = $false
+$started = $null
+$mutex = [Threading.Mutex]::new($false, 'Local\ScreenShotTool-Update')
+function Move-Component($source, $destination) {
+    if ([IO.Directory]::Exists($source)) {
+        [IO.Directory]::Move($source, $destination)
+    } else {
+        [IO.File]::Move($source, $destination)
+    }
+}
+function Install-Move($source, $destination) {
+    Move-Component $source $destination
+    $moves.Push(@($source, $destination))
+}
+try {
+    try { $locked = $mutex.WaitOne(0) }
+    catch [Threading.AbandonedMutexException] { $locked = $true }
+    if (!$locked) { $discard = $true; exit 1 }
+    if ($OwnerPid -gt 0) {
+        $owner = Get-Process -Id $OwnerPid -ErrorAction SilentlyContinue
+        if ($owner -and !$owner.WaitForExit(120000)) { $discard = $true; exit 1 }
+    }
+    [IO.Directory]::CreateDirectory($backup) | Out-Null
+    if ((Test-Path -LiteralPath $runtime) -and !(Test-Path -LiteralPath $exe -PathType Leaf)) {
+        throw 'Destination already contains an unrelated _internal directory.'
+    }
+    if ((Test-Path -LiteralPath $exe) -and $CurrentExe -ne $exe -and
+        !(Test-Path -LiteralPath $runtime -PathType Container)) {
+        throw 'Destination already contains another executable.'
+    }
+    if (Test-Path -LiteralPath $exe) { Install-Move $exe (Join-Path $backup $exeName) }
+    if (Test-Path -LiteralPath $runtime) { Install-Move $runtime (Join-Path $backup '_internal') }
+    Install-Move (Join-Path $staged '_internal') $runtime
+    Install-Move (Join-Path $staged 'ScreenShotTool.exe') $exe
+    if ($Relaunch) {
+        $env:SCREENSHOTTOOL_UPDATE_ID = Split-Path -Leaf $work
+        $env:PYINSTALLER_RESET_ENVIRONMENT = '1'
+        $started = Start-Process -FilePath $exe -WorkingDirectory $Target -PassThru
+        $ready = Join-Path $work 'ready'
+        $deadline = [DateTime]::UtcNow.AddMinutes(2)
+        while (!(Test-Path -LiteralPath $ready)) {
+            if ($started.HasExited) { throw 'The new build exited before startup completed.' }
+            # Keep the backup if startup is unusually slow.
+            if ([DateTime]::UtcNow -ge $deadline) { exit 1 }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    $discard = $true
+    exit 0
+} catch {
+    try {
+        while ($moves.Count) {
+            $pair = $moves.Peek()
+            Move-Component $pair[1] $pair[0]
+            $null = $moves.Pop()
+        }
+        $discard = $true
+        if ($Relaunch -and (Test-Path -LiteralPath $CurrentExe -PathType Leaf)) {
+            Remove-Item Env:SCREENSHOTTOOL_UPDATE_ID -ErrorAction SilentlyContinue
+            $env:PYINSTALLER_RESET_ENVIRONMENT = '1'
+            Start-Process -FilePath $CurrentExe -WorkingDirectory ([IO.Path]::GetDirectoryName($CurrentExe))
+        }
+    } catch {
+        # Leave the transaction, including any unmoved backup, for recovery.
+        $discard = $false
+    }
+    exit 1
+} finally {
+    if ($locked) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
+    if ($discard) { Remove-Item -LiteralPath $work -Recurse -Force }
+}
 """
-
-
-def _extract_update_zip(zip_path):
-    """Extract the onedir zip to a staging dir; return the app folder or None.
-
-    The zip holds one top folder with ScreenShotTool.exe inside. Extraction
-    happens while the old build is still running, which is the whole point:
-    Defender gets the download+extract time to scan the DLLs before the new
-    exe is ever launched, instead of meeting them for the first time at launch.
-    """
-    staging_root = os.path.join(tempfile.gettempdir(), "ScreenShotTool-update")
-    shutil.rmtree(staging_root, ignore_errors=True)
-    try:
-        with zipfile.ZipFile(zip_path) as archive:
-            archive.extractall(staging_root)
-    except (OSError, zipfile.BadZipFile):
-        log.exception("Could not extract the update zip")
-        return None
-    for root, _dirs, files in os.walk(staging_root):
-        if "ScreenShotTool.exe" in files:
-            return root
-    log.info("Update zip has no ScreenShotTool.exe inside")
-    return None
 
 
 def _onedir_target_dir(current_exe):
@@ -430,34 +467,43 @@ def _onedir_target_dir(current_exe):
 
 
 def _apply_dir_update(zip_path, current_exe, relaunch=True):
-    """Onedir path: stage the zip, then swap the whole app folder."""
-    app_dir = _extract_update_zip(zip_path)
-    if app_dir is None:
+    """Stage both components on the installation volume before exiting."""
+    target = Path(_onedir_target_dir(current_exe))
+    work = None
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix=".sst-update-", dir=target))
+        with zipfile.ZipFile(zip_path) as archive:
+            archive.extractall(work / "staged")
+        staged = work / "staged" / "ScreenShotTool"
+        if not (staged / UPDATE_ASSET_NAME).is_file() or not (staged / "_internal").is_dir():
+            raise ValueError("Incomplete onedir update")
+        helper = work / "install.ps1"
+        helper.write_text(_DIR_HELPER, encoding="utf-8-sig")
+        subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+             "-File", str(helper), str(target), str(current_exe), str(os.getpid()), str(int(relaunch))],
+            cwd=tempfile.gettempdir(), creationflags=subprocess.CREATE_NO_WINDOW,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, ValueError, zipfile.BadZipFile):
+        log.exception("Could not prepare the onedir update")
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
         return None
-    target = _onedir_target_dir(current_exe)
-    script = _UPDATE_DIR_SCRIPT.format(
-        target=target, staging=app_dir, exe="ScreenShotTool.exe")
-    if not relaunch:
-        script = script.replace('start "" "%TARGET%\\%EXE%"', "rem no relaunch")
-    helper = _launch_helper(script, "screenshotool_update_dir.bat")
-    if helper:
-        log.info("Update helper launched to replace %s", target)
-    return helper
+    return str(helper)
 
 
-def cleanup_old_app_dir():
-    """Delete the <appdir>.old folder left behind by a directory swap.
-
-    Called at startup by the new build, once it is running fine: the old
-    folder is only garbage once the new one has proven it can start.
-    """
-    if not getattr(sys, "frozen", False):
+def confirm_update_start():
+    """Let the waiting helper retire its backup once the tray and Tk are ready."""
+    name = os.environ.pop("SCREENSHOTTOOL_UPDATE_ID", "")
+    if not getattr(sys, "frozen", False) or not re.fullmatch(r"\.sst-update-[a-z0-9_]+", name):
         return
-    app_dir = os.path.dirname(os.path.abspath(sys.executable))
-    old_dir = app_dir + ".old"
-    if os.path.isdir(old_dir):
-        shutil.rmtree(old_dir, ignore_errors=True)
-        log.info("Removed the previous app folder %s", old_dir)
+    ready = Path(sys.executable).parent / name / "ready"
+    try:
+        ready.touch(exist_ok=False)
+    except OSError:
+        log.warning("Could not acknowledge the update", exc_info=True)
 
 
 def check_async(current_version, callback):

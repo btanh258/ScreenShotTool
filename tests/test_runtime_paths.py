@@ -301,6 +301,24 @@ class HotkeyWarningTests(unittest.TestCase):
         app._warned_hotkeys.clear()
         self.addCleanup(app._warned_hotkeys.clear)
 
+    def test_listener_recovers_after_a_conflict_and_config_change(self):
+        user32 = mock.Mock()
+        user32.RegisterHotKey.side_effect = [False, True]
+        user32.PeekMessageW.return_value = 0
+        stop = mock.Mock()
+        stop.is_set.side_effect = [False, False, True]
+        icon = mock.Mock()
+        with mock.patch.object(app.ctypes.windll, "user32", user32), \
+                mock.patch.object(app, "_tray_icon_ref", icon), \
+                mock.patch.object(app.time, "sleep"), \
+                mock.patch.object(app, "load_config", side_effect=[
+                    {"capture_hotkey": key} for key in ("Alt+X", "Alt+Q", "Alt+Q")]):
+            app._run_hotkey_listener(mock.Mock(), mock.Mock(), stop)
+        icon.notify.assert_called_once()
+        self.assertEqual(user32.RegisterHotKey.call_args_list,
+                         [mock.call(None, 1, 1, ord(key)) for key in ("X", "Q")])
+        user32.UnregisterHotKey.assert_called_once_with(None, 1)
+
     def test_warns_only_once_per_combination(self):
         icon = mock.MagicMock()
         with mock.patch.object(app, "_tray_icon_ref", icon):

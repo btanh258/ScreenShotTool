@@ -1,13 +1,12 @@
 import tkinter as tk
 from tkinter import ttk, filedialog, colorchooser, messagebox
 from tkinter import Widget as _TkWidget
-from PIL import ImageDraw, ImageTk, ImageEnhance, Image, ImageFilter, ImageFont
+from PIL import ImageDraw, ImageTk, Image, ImageFilter, ImageFont
 try:
     import keyboard
 except ImportError:
     keyboard = None
 import win32clipboard
-import win32gui
 import io
 import ctypes
 import ctypes.wintypes
@@ -22,9 +21,6 @@ import threading
 import pystray
 from pystray import MenuItem as item
 import winreg
-from pathlib import Path
-from contextlib import contextmanager
-from hotkey_settings import open_hotkey_settings
 import time
 import logging
 import logging.handlers
@@ -86,7 +82,7 @@ except AttributeError:
     RESAMPLE = Image.LANCZOS
 
 APP_NAME = "ScreenShotTool"
-APP_VERSION = "1.4.3"
+APP_VERSION = "1.4.4"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Where the config lives.
@@ -514,31 +510,22 @@ class ImageEditor(EditorExportMixin):
 
         self._install_canvas_bindings()
 
-        hotkeys = self.cfg.get("editor_hotkeys", {})
         self.top.bind("<Delete>", self.delete_selected)
         self.top.bind("<MouseWheel>", self.on_mouse_wheel)
         self.top.bind("<Control-MouseWheel>", self.on_mouse_wheel)
-        # Lưu ý: KHÔNG bind_all Ctrl+Z / Ctrl+Y ở đây. _refresh_editor_hotkeys()
-        # đã bind undo/redo (mặc định Ctrl+Z / Ctrl+Y) trên toplevel; bindtag
-        # chạy theo thứ tự widget → class → toplevel → all, nên bind_all thêm
-        # một lần nữa sẽ làm mỗi lần bấm hoàn tác/làm lại 2 bước.
-        self.top.bind_all("<Control-c>", lambda e: (self.save_clipboard(), "break")[1])
-        self.top.bind_all("<Control-s>", lambda e: (self.save_file(), "break")[1])
-        self.top.bind_all("<Control-a>", lambda e: (self.handle_select_all_shortcut(), "break")[1])
-        self.top.bind_all("<Control-o>", lambda e: (self.open_another_image(), "break")[1])
-        self.top.bind_all("<Control-0>", lambda e: (self.fit_to_window(), "break")[1])
+        # Scope shortcuts to the editor containing the focused widget.
+        self.top.bind("<Control-c>", lambda e: (self.save_clipboard(), "break")[1])
+        self.top.bind("<Control-s>", lambda e: (self.save_file(), "break")[1])
+        self.top.bind("<Control-a>", lambda e: (self.handle_select_all_shortcut(), "break")[1])
+        self.top.bind("<Control-o>", lambda e: (self.open_another_image(), "break")[1])
+        self.top.bind("<Control-0>", lambda e: (self.fit_to_window(), "break")[1])
         for sequence, delta in (("<Left>", (-1, 0)), ("<Right>", (1, 0)), ("<Up>", (0, -1)), ("<Down>", (0, 1))):
-            self.top.bind_all(sequence, lambda e, dx=delta[0], dy=delta[1]: (self.move_selected_by(dx * (10 if e.state & 0x0001 else 1), dy * (10 if e.state & 0x0001 else 1)), "break")[1])
-        self.top.bind_all("<Return>", lambda e: (self.confirm_crop(), "break")[1] if self.tool_var.get() == "crop" else None)
-        # Escape is handled in one place, in priority order: cancel an in-progress
-        # crop/text edit first, otherwise dismiss a floating inspector. Keeping a
-        # second bind_all("<Escape>") further down looked correct but the one
-        # below returned "break", which stops Tk from running any later handler
-        # on the same tag - so the inspector dismissal was unreachable.
-        self.top.bind_all("<Escape>", self._on_escape)
+            self.top.bind(sequence, lambda e, dx=delta[0], dy=delta[1]: (self.move_selected_by(dx * (10 if e.state & 0x0001 else 1), dy * (10 if e.state & 0x0001 else 1)), "break")[1])
+        self.top.bind("<Return>", lambda e: (self.confirm_crop(), "break")[1] if self.tool_var.get() == "crop" else None)
+        self.top.bind("<Escape>", self._on_escape)
         for index, value in enumerate(_TOOL_VALUES):
             key = "0" if index == 9 else str(index + 1)
-            self.top.bind_all(f"<KeyPress-{key}>", lambda e, v=value: self._on_tool_hotkey(e, v))
+            self.top.bind(f"<KeyPress-{key}>", lambda e, v=value: self._on_tool_hotkey(e, v))
         self._refresh_editor_hotkeys()
 
         self.start_cx = None; self.start_cy = None
@@ -2753,8 +2740,7 @@ def _hotkey_label(modifier_mask, vk):
     return "+".join(names)
 
 
-# Set once the tray icon exists, so the hotkey listener (which starts earlier)
-# can surface a failure to the user instead of only to the log.
+# The hotkey listener starts as soon as the tray can display notifications.
 _tray_icon_ref = None
 _warned_hotkeys = set()
 
@@ -2812,7 +2798,7 @@ def _run_hotkey_listener(root, app, hotkey_stop):
                 # had no way to learn why their hotkey did nothing. Tell them
                 # once per failed combination, not every 100 ms.
                 logging.warning("Could not register capture hotkey; tray remains available")
-                _warn_hotkey_unavailable(desired)
+                _warn_hotkey_unavailable(*desired)
         while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_REMOVE):
             if msg.message == WM_HOTKEY:
                 root.after(0, app.start_snipping)
@@ -2829,8 +2815,6 @@ def main():
     _root_ref = root
     root.iconbitmap(resource_path("icon_ScreenShotTool.ico"))
     logging.info("%s %s starting (config: %s)", APP_NAME, APP_VERSION, CONFIG_FILE)
-    # Dọn thư mục <appdir>.old còn lại sau một lần cập nhật đổi thư mục app.
-    ui_updates.cleanup_old_app_dir()
     # Applied before any widget exists: colours are read at construction, so a
     # palette change after this point would only affect newly created widgets.
     active_theme = T.set_theme(T.resolve_theme(load_config().get("theme", "system")))
@@ -2847,8 +2831,6 @@ def main():
 
     # The listener re-registers the moment the config changes.
     hotkey_stop = threading.Event()
-    threading.Thread(target=lambda: _run_hotkey_listener(root, app, hotkey_stop),
-                     daemon=True).start()
 
     def on_quit(icon, item):
         hotkey_stop.set()
@@ -2950,8 +2932,15 @@ def main():
         pystray.Menu.SEPARATOR,
         item('Thoát', on_quit)
     ))
-    _tray_icon_ref = icon  # let the hotkey listener notify through it
-    threading.Thread(target=icon.run, daemon=True).start()
+    _tray_icon_ref = icon
+
+    def tray_ready(tray):
+        tray.visible = True
+        threading.Thread(target=_run_hotkey_listener, args=(root, app, hotkey_stop),
+                         daemon=True).start()
+        root.after_idle(ui_updates.confirm_update_start)
+
+    threading.Thread(target=icon.run, args=(tray_ready,), daemon=True).start()
     
     root.mainloop()
 
