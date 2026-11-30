@@ -24,7 +24,7 @@ ScreenShotTool là công cụ chụp màn hình cho Windows, viết bằng Pytho
 
 ## Tải bản EXE
 
-Bản chạy độc lập nằm ở tab **[Releases](../../releases/latest)** của repository: file `ScreenShotTool-<phiên bản>.zip` chứa thư mục app (dạng onedir, nên dùng) hoặc file `ScreenShotTool.exe` 1 file. Bản mới nhất hiện là **v1.4.5**.
+Bản chạy độc lập nằm ở tab **[Releases](../../releases/latest)** của repository: file `ScreenShotTool-<phiên bản>.zip` chứa thư mục app (dạng onedir, nên dùng) hoặc file `ScreenShotTool.exe` 1 file. Bản mới nhất hiện là **v1.4.6**.
 
 Tải file EXE về máy Windows rồi chạy trực tiếp. Không cần cài Python hoặc các thư viện trong `requirements.txt`. Windows SmartScreen có thể hiển thị cảnh báo vì file chưa được ký số; đây là binary phát hành nội bộ từ repository này.
 
@@ -252,6 +252,7 @@ Xem [`CHANGELOG.md`](CHANGELOG.md) để có danh sách đầy đủ — mỗi b
 
 | Phiên bản | Thay đổi chính |
 |---|---|
+| **v1.4.6** | Kiểm tra tự cập nhật từ v1.4.5 |
 | **v1.4.5** | Giảm bộ nhớ sau khi chụp, tăng tốc chỉnh chú thích, thu nhỏ gói tải và sửa lỗi DLL khi khởi động lại sau cập nhật |
 | **v1.4.4** | Khôi phục bản cài khi cập nhật lỗi, sửa phím chụp và phím tắt khi mở nhiều ảnh |
 | **v1.4.3** | Hộp thoại Giới thiệu thêm link GitHub bấm được |

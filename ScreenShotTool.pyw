@@ -69,7 +69,7 @@ except AttributeError:
     RESAMPLE = Image.LANCZOS
 
 APP_NAME = "ScreenShotTool"
-APP_VERSION = "1.4.5"
+APP_VERSION = "1.4.6"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Where the config lives.

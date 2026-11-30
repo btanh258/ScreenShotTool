@@ -7,6 +7,10 @@ phiên bản theo [Semantic Versioning](https://semver.org/lang/vi/).
 
 _(chưa có thay đổi)_
 
+## [1.4.6] — 2026-11-30
+
+- Bản này tăng số phiên bản để kiểm tra luồng tự cập nhật từ v1.4.5 trên Windows. Các tính năng giống v1.4.5.
+
 ## [1.4.5] — 2026-11-30
 
 - Giải phóng ảnh toàn màn hình sau khi chụp hoặc hủy. Ảnh gần đây vẫn lưu vùng đã chọn.
@@ -165,7 +169,8 @@ _(chưa có thay đổi)_
 - Bản phát hành đầu tiên: chụp màn hình bằng `Alt+X`, nhận diện cửa sổ/vùng UI, sao
   chép clipboard, editor có annotation, tray icon, khởi động cùng Windows.
 
-[Chưa phát hành]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.5...HEAD
+[Chưa phát hành]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.6...HEAD
+[1.4.6]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.5...v1.4.6
 [1.4.5]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.4...v1.4.5
 [1.4.4]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.3...v1.4.4
 [1.4.3]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.2...v1.4.3
