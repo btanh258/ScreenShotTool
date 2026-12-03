@@ -26,7 +26,7 @@ ScreenShotTool là công cụ chụp và chú thích ảnh cho Windows. Bản na
 
 Bản đề xuất cho cài mới là `ScreenShotTool-native.exe` trong **[Releases](../../releases/latest)**. Đây là một EXE cho Windows 10/11 x64 với .NET Framework 4.8 trở lên. Bộ mã hóa WebP nằm trong EXE. Bạn cũng có thể [tự build](#đóng-gói-exe) từ mã nguồn.
 
-Từ v1.5.0, `ScreenShotTool.exe` và `ScreenShotTool-<phiên bản>.zip` cũng chứa EXE native. Hai tên tệp này giúp trình cập nhật của bản Python tải đúng gói. Các EXE phát hành chạy trực tiếp. Windows SmartScreen có thể cảnh báo nếu EXE chưa được ký số.
+Từ v1.5.1, `ScreenShotTool.exe` và `ScreenShotTool-<phiên bản>.zip` cũng chứa EXE native. Hai tên tệp này giúp trình cập nhật của bản Python tải đúng gói. Các EXE phát hành chạy trực tiếp. Windows SmartScreen có thể cảnh báo nếu EXE chưa được ký số.
 
 Bạn **không cần tự tải lại** khi có bản mới: menu khay → **Kiểm tra cập nhật** sẽ tự tải và thay thế file đang chạy — xem mục **Tự cập nhật** bên dưới.
 
@@ -211,7 +211,7 @@ Cần Windows x64 với .NET Framework 4.8+, một .NET SDK có Roslyn, và Visu
 .\dist\native\ScreenShotTool-native.exe
 ```
 
-EXE chứa codec và thông báo giấy phép libwebp. Thông báo cũng được xuất thành `dist/native/ScreenShotTool-native-LICENSE.txt`. Có thể truyền `-Version 1.5.0` để đặt phiên bản.
+EXE chứa codec và thông báo giấy phép libwebp. Thông báo cũng được xuất thành `dist/native/ScreenShotTool-native-LICENSE.txt`. Có thể truyền `-Version 1.5.1` để đặt phiên bản.
 
 ### Bản Python
 
@@ -228,14 +228,16 @@ Bản dạng thư mục nằm trong `dist/ScreenShotTool/`. Bản một tệp n�
 
 Đẩy tag phiên bản để chạy `.github/workflows/release.yml`, hoặc chạy lại workflow từ tab **Actions** với một tag đã có. Workflow kiểm thử đúng commit của tag, build và ký EXE nếu có chứng thư, tạo các gói cập nhật và kiểm tra SHA-256 của tệp đã tải lên trước khi công bố bản phát hành.
 
+Bật `validate_only` khi chạy workflow từ tab **Actions** để kiểm tra gói trên nhánh đã chọn mà chưa công bố.
+
 Để tạo bộ tệp phát hành trong máy, build đúng phiên bản rồi chạy lệnh sau.
 
 ```powershell
-.\native\Build.ps1 -Version 1.5.0
-.\native\PackageRelease.ps1 -Tag v1.5.0
+.\native\Build.ps1 -Version 1.5.1
+.\native\PackageRelease.ps1 -Tag v1.5.1
 ```
 
-Các tệp nằm trong `dist/release/v1.5.0/`. EXE chính, EXE tương thích và EXE trong ZIP có cùng nội dung. `SHA256SUMS.txt` chứa mã kiểm tra của từng tệp phát hành.
+Các tệp nằm trong `dist/release/v1.5.1/`. EXE chính, EXE tương thích và EXE trong ZIP có cùng nội dung. `SHA256SUMS.txt` chứa mã kiểm tra của từng tệp phát hành.
 
 ## Kiểm thử
 

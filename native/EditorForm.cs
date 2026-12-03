@@ -324,7 +324,8 @@ namespace ScreenShotToolNative
         {
             if (canvas == null || closeDrawer == null)
                 return;
-            bool wide = ClientSize.Width >= ScalePixels(1180);
+            // This handler runs during docking, when the workspace has its new width.
+            bool wide = workspace.ClientSize.Width + rail.Width >= ScalePixels(1180);
             if (wide != wideInspector)
                 drawerVisible = false;
             wideInspector = wide;

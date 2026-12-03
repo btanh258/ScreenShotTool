@@ -280,7 +280,7 @@ def main():
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path)
-    parser.add_argument("--tag", default="v1.5.0")
+    parser.add_argument("--tag", default="v1.5.1")
     parser.add_argument("--onefile", type=Path, required=True)
     parser.add_argument("--onedir", type=Path, required=True)
     parser.add_argument("--next-native", type=Path)

@@ -138,7 +138,7 @@ namespace ScreenShotToolNative
             })
             {
                 editor.Show();
-                Application.DoEvents();
+                ResizeForLayoutTest(editor, 880, 655);
                 Control inspector = editor.Controls.Find("Inspector", true).Single();
                 Control canvas = editor.Controls.Find("Canvas", true).Single();
                 Check(!inspector.Visible, "The narrow editor opened with a drawer covering the image.");
@@ -146,11 +146,11 @@ namespace ScreenShotToolNative
                 toggle.PerformClick();
                 Check(inspector.Visible, "The narrow inspector could not be opened.");
                 Check(TriggerKey(editor, Keys.Escape) && !inspector.Visible, "Escape did not close the narrow drawer.");
-                editor.ClientSize = new Size(1350, 735);
-                Application.DoEvents();
-                if (editor.ClientSize.Width >= 1180 * editor.DeviceDpi / 96)
-                    Check(inspector.Visible && inspector.Left >= canvas.Right,
-                        "The wide inspector did not dock beside the image.");
+                ResizeForLayoutTest(editor, 1350, 735);
+                Check(inspector.Visible && inspector.Left >= canvas.Right,
+                    $"Wide inspector not docked at {editor.ClientSize}, DPI {editor.DeviceDpi}, " +
+                    $"workspace {canvas.Parent.ClientSize}, canvas {canvas.Bounds}, inspector {inspector.Bounds}, " +
+                    $"visible {inspector.Visible}.");
 
                 var document = (EditorDocument)typeof(EditorForm).GetField("document", PrivateInstance).GetValue(editor);
                 Point origin = ToCanvas(canvas, new PointF(20, 20));
@@ -202,6 +202,26 @@ namespace ScreenShotToolNative
             }
         }
 
+        private static void ResizeForLayoutTest(EditorForm editor, int logicalWidth, int logicalHeight)
+        {
+            var target = new Size(logicalWidth * editor.DeviceDpi / 96, logicalHeight * editor.DeviceDpi / 96);
+            editor.ClientSize = target;
+            Application.DoEvents();
+            if (editor.ClientSize != target)
+            {
+                // WinForms may constrain a top-level test window to the hosted runner's work area.
+                Size frame = editor.Size - editor.ClientSize;
+                const uint resizeWithoutMovingOrActivating = 0x0002 | 0x0004 | 0x0010 | 0x0400;
+                Check(SetWindowPos(editor.Handle, IntPtr.Zero, 0, 0, target.Width + frame.Width,
+                    target.Height + frame.Height, resizeWithoutMovingOrActivating), "Could not size the test editor window.");
+                Application.DoEvents();
+            }
+            editor.PerformLayout();
+            editor.Controls.Find("Workspace", true).Single().PerformLayout();
+            Check(editor.ClientSize.Width == target.Width,
+                $"Could not establish a {target.Width}px editor client at DPI {editor.DeviceDpi}. Actual {editor.ClientSize}.");
+        }
+
         private static void VerifyVisualPreviews(string artifactDirectory)
         {
             var settings = new AppSettings { Theme = "light", DrawColor = Color.Firebrick, DrawWidth = 8 };
@@ -211,7 +231,7 @@ namespace ScreenShotToolNative
             })
             {
                 editor.Show();
-                Application.DoEvents();
+                ResizeForLayoutTest(editor, 1240, 680);
                 Control canvas = editor.Controls.Find("Canvas", true).Single();
                 var document = (EditorDocument)typeof(EditorForm).GetField("document", PrivateInstance).GetValue(editor);
 
@@ -567,6 +587,11 @@ namespace ScreenShotToolNative
 
         [DllImport("user32.dll")]
         private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter,
+            int x, int y, int width, int height, uint flags);
 
         private static void Drag(Control canvas, Point start, Point end)
         {
