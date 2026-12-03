@@ -10,9 +10,20 @@ namespace ScreenShotToolNative
 {
     public sealed partial class EditorForm : Form
     {
+        private const int ButtonHeight = 38;
+        private const int ToolButtonHeight = 42;
+        private const int ToolButtonWidth = 126;
+        private const int PropertiesWidth = 292;
+        private const int PropertiesContentWidth = 244;
+        private const int ActionButtonGap = 6;
+
         private static readonly string[] ToolNames =
             { "Chọn", "Cắt", "Xóa", "Bút", "Dạ quang", "Chữ nhật", "Oval", "Mũi tên", "Văn bản", "Làm mờ" };
-        private static readonly string[] ToolIcons = { "↖", "⌗", "◇", "✎", "▰", "□", "○", "↗", "T", "▧" };
+        private static readonly DesktopIcon[] ToolIcons =
+        {
+            DesktopIcon.Select, DesktopIcon.Crop, DesktopIcon.Erase, DesktopIcon.Pen, DesktopIcon.Highlighter,
+            DesktopIcon.Rectangle, DesktopIcon.Ellipse, DesktopIcon.Arrow, DesktopIcon.Text, DesktopIcon.Blur
+        };
         private static readonly string[] ToolHints =
         {
             "Ctrl+bấm để chọn nhiều · kéo để quét chọn",
@@ -49,15 +60,15 @@ namespace ScreenShotToolNative
         private readonly Label positionStatus = new Label();
         private readonly Label zoomStatus = new Label();
         private readonly Button currentColor;
-        private readonly Button colorPicker;
         private readonly Button panelToggle;
+        private readonly DesktopButton themeButton;
         private readonly Button closeDrawer;
         private readonly Button copyButton;
         private readonly Button undoButton;
         private readonly Button redoButton;
-        private readonly NumericUpDown strokeWidth = new NumericUpDown();
-        private readonly TrackBar strokeSlider = new TrackBar();
-        private readonly CheckBox textBackground = new CheckBox();
+        private readonly DesktopNumberField strokeWidth = new DesktopNumberField(1, 50, "Độ dày nét");
+        private readonly DesktopSlider strokeSlider = new DesktopSlider();
+        private readonly DesktopToggleButton textBackground = new DesktopToggleButton();
         private readonly ToolTip toolTip = new ToolTip();
         private readonly Timer copyFeedback = new Timer { Interval = 2000 };
         private readonly EditorCanvas canvas;
@@ -71,7 +82,8 @@ namespace ScreenShotToolNative
         private bool syncingControls;
         private bool dark;
         private bool cleanedUp;
-        private Color chrome, panel, stage, foreground, muted, border, accent, accentFill, accentText;
+        private DesktopStyle theme;
+        private Color chrome, panel, stage, foreground, muted, border, accent;
         private Hotkey undoKey, redoKey, deleteKey, editTextKey;
 
         public EditorForm(Bitmap image, AppSettings settings)
@@ -85,32 +97,35 @@ namespace ScreenShotToolNative
             SuspendLayout();
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
-            Font = new Font("Segoe UI", 9f);
+            Font = DesktopStyle.Body;
             Text = "ScreenShotTool";
+            Icon = DesktopIcons.AppIcon;
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1180, 740);
             MinimumSize = new Size(760, 520);
             KeyPreview = true;
             workspace.Name = "Workspace";
             inspector.Name = "Inspector";
+            rail.Name = "ToolRail";
 
-            header.Height = 54;
+            header.Height = 64;
             header.Dock = DockStyle.Top;
             var actions = new FlowLayoutPanel
             {
-                Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = new Padding(0, 8, 12, 0)
+                Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = new Padding(0, 12, 12, 0)
             };
-            actions.Controls.Add(ActionButton("Mở ảnh", OpenImage, "Mở ảnh (Ctrl+O)", 70));
-            actions.Controls.Add(ActionButton("Lưu", SaveImage, "Lưu ảnh (Ctrl+S)", 60));
-            copyButton = ActionButton("Sao chép", CopyImage, "Sao chép ảnh (Ctrl+C)", 82);
+            actions.Controls.Add(ActionButton("Mở ảnh", OpenImage, "Mở ảnh (Ctrl+O)", 88, DesktopIcon.Folder));
+            actions.Controls.Add(ActionButton("Lưu", SaveImage, "Lưu ảnh (Ctrl+S)", 67, DesktopIcon.Save));
+            copyButton = ActionButton("Sao chép", CopyImage, "Sao chép ảnh (Ctrl+C)", 104, DesktopIcon.Copy);
             actions.Controls.Add(copyButton);
-            actions.Controls.Add(ActionButton("Ghim", PinImage, "Ghim ảnh đã chỉnh sửa", 59));
-            actions.Controls.Add(ActionButton("◐", ToggleTheme, "Đổi giao diện sáng / tối", 33));
-            panelToggle = ActionButton("☷", ToggleInspector, "Bảng thuộc tính", 34);
+            actions.Controls.Add(ActionButton("Ghim", PinImage, "Ghim ảnh đã chỉnh sửa", 73, DesktopIcon.Pin));
+            themeButton = ActionButton("", ToggleTheme, "Đổi giao diện sáng / tối", 42, DesktopIcon.Moon);
+            actions.Controls.Add(themeButton);
+            panelToggle = ActionButton("", ToggleInspector, "Bảng thuộc tính", 42, DesktopIcon.Panel);
             actions.Controls.Add(panelToggle);
-            actions.Controls.Add(ActionButton("?", About, "Thông tin và phím tắt", 34));
+            actions.Controls.Add(ActionButton("", About, "Thông tin và phím tắt", 42, DesktopIcon.Info));
             title.Text = "ScreenShotTool";
-            title.Font = new Font(Font, FontStyle.Bold);
+            title.Font = DesktopStyle.Heading;
             title.TextAlign = ContentAlignment.MiddleLeft;
             title.Padding = new Padding(14, 0, 0, 0);
             title.Dock = DockStyle.Fill;
@@ -119,25 +134,32 @@ namespace ScreenShotToolNative
             header.Controls.Add(actions);
 
             rail.Dock = DockStyle.Left;
-            rail.Width = 110;
+            rail.Width = 160;
             rail.AutoScroll = true;
             var railRows = new FlowLayoutPanel
             {
                 FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true,
-                Dock = DockStyle.Top, Padding = new Padding(6, 8, 5, 6)
+                Dock = DockStyle.Top, Padding = new Padding(8, 9, 8, 8)
             };
             for (int index = 0; index < ToolNames.Length; index++)
             {
                 var tool = (EditorTool)index;
-                var button = ActionButton(ToolIcons[index] + "  " + ToolNames[index], () => SetTool(tool),
-                    ToolNames[index] + " (" + ((index + 1) % 10) + ") · " + ToolHints[index], 94);
+                var button = ActionButton(ToolNames[index], () => SetTool(tool),
+                    ToolNames[index] + " (" + ((index + 1) % 10) + ") · " + ToolHints[index], ToolButtonWidth, ToolIcons[index]);
                 button.TextAlign = ContentAlignment.MiddleLeft;
-                button.Padding = new Padding(4, 0, 0, 0);
-                button.Margin = new Padding(0, 0, 0, 2);
+                button.Quiet = true;
+                button.Height = ToolButtonHeight;
+                button.Margin = new Padding(0, 0, 0, 3);
                 tools.Add(button);
                 railRows.Controls.Add(button);
             }
-            railRows.Controls.Add(ActionButton("⌨  Phím tắt", () => settings.ShowEditorSettings(this), "Gán phím tắt", 94));
+            var shortcuts = ActionButton("Phím tắt", () => settings.ShowEditorSettings(this),
+                "Gán phím tắt", ToolButtonWidth, DesktopIcon.Keyboard);
+            shortcuts.TextAlign = ContentAlignment.MiddleLeft;
+            shortcuts.Quiet = true;
+            shortcuts.Height = ToolButtonHeight;
+            shortcuts.Margin = new Padding(0, 10, 0, 0);
+            railRows.Controls.Add(shortcuts);
             rail.Controls.Add(railRows);
 
             status.Dock = DockStyle.Bottom;
@@ -155,90 +177,97 @@ namespace ScreenShotToolNative
             status.Controls.Add(metrics);
 
             inspector.AutoScroll = true;
-            inspector.Padding = new Padding(12, 8, 10, 8);
+            inspector.Padding = new Padding(14, 10, 12, 10);
             var inspectorRows = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true
             };
             var inspectorTitle = LabelFor("Thuộc tính", true);
-            inspectorTitle.Width = 158;
-            closeDrawer = ActionButton("×", ToggleInspector, "Đóng bảng thuộc tính (Esc)", 29);
+            inspectorTitle.Width = 204;
+            inspectorTitle.Height = ButtonHeight;
+            closeDrawer = ActionButton("", ToggleInspector, "Đóng bảng thuộc tính (Esc)", 40, DesktopIcon.Close);
+            closeDrawer.Margin = Padding.Empty;
             inspectorRows.Controls.Add(Row(inspectorTitle, closeDrawer));
             AddHeading(inspectorRows, "Lịch sử");
-            undoButton = ActionButton("↶", Undo, "Hoàn tác", 35);
-            redoButton = ActionButton("↷", Redo, "Làm lại", 35);
-            positionStatus.Width = 100;
-            positionStatus.Height = 29;
+            undoButton = ActionButton("", Undo, "Hoàn tác", 44, DesktopIcon.Undo);
+            redoButton = ActionButton("", Redo, "Làm lại", 44, DesktopIcon.Redo);
+            positionStatus.Width = 144;
+            positionStatus.Height = ButtonHeight;
+            positionStatus.Margin = Padding.Empty;
             positionStatus.TextAlign = ContentAlignment.MiddleRight;
             inspectorRows.Controls.Add(Row(undoButton, redoButton, positionStatus));
 
             AddHeading(inspectorRows, "Nét vẽ");
-            strokeWidth.Minimum = 1;
-            strokeWidth.Maximum = 50;
-            strokeWidth.Width = 57;
-            strokeWidth.Margin = new Padding(4, 5, 0, 0);
-            strokeWidth.ValueChanged += (sender, args) => ChangeWidth((int)strokeWidth.Value);
+            strokeWidth.Width = 112;
+            strokeWidth.Height = ButtonHeight;
+            strokeWidth.Margin = Padding.Empty;
+            strokeWidth.Anchor = AnchorStyles.None;
+            strokeWidth.ValueChanged += (sender, args) => ChangeWidth(strokeWidth.Value);
             strokeSlider.Minimum = 1;
             strokeSlider.Maximum = 50;
             strokeSlider.TickStyle = TickStyle.None;
             strokeSlider.AutoSize = false;
-            strokeSlider.Width = 129;
-            strokeSlider.Height = 28;
-            strokeSlider.Margin = new Padding(0, 2, 0, 0);
+            strokeSlider.Width = 126;
+            strokeSlider.Height = ButtonHeight;
+            strokeSlider.Margin = new Padding(0, 0, 6, 0);
+            strokeSlider.AccessibleName = "Thanh chỉnh độ dày nét";
             strokeSlider.ValueChanged += (sender, args) => ChangeWidth(strokeSlider.Value);
             toolTip.SetToolTip(strokeSlider, "Độ dày nét (1–50) · cuộn chuột trên ảnh để đổi");
             inspectorRows.Controls.Add(Row(strokeSlider, strokeWidth));
 
             AddHeading(inspectorRows, "Màu sắc");
             var palette = Row();
-            foreach (Color color in Swatches)
+            for (int index = 0; index < Swatches.Length; index++)
             {
-                Color ink = color;
-                Button swatch = ActionButton("", () => ChangeColor(ink), Hex(ink), 21);
-                swatch.Height = 22;
-                swatch.Margin = new Padding(1);
+                Color ink = Swatches[index];
+                Button swatch = ActionButton("", () => ChangeColor(ink), Hex(ink), 27);
+                swatch.Height = 34;
+                swatch.Margin = new Padding(0, 0, index + 1 == Swatches.Length ? 0 : 4, 0);
                 swatch.Tag = ink;
                 palette.Controls.Add(swatch);
                 colorSwatches.Add(swatch);
             }
             inspectorRows.Controls.Add(palette);
-            colorPicker = ActionButton("Màu khác…", ChooseColor, "Bảng màu tùy chỉnh", 86);
-            colorPicker.MouseUp += (sender, args) => { if (args.Button == MouseButtons.Right) ChooseColor(); };
-            colorPicker.MouseWheel += (sender, args) => CyclePalette(args.Delta);
-            Button random = ActionButton("⇄", ChooseRandomColor, "Màu ngẫu nhiên", 34);
-            currentColor = ActionButton("", ChooseColor, "Màu đang dùng", 38);
+            const int colorActionWidth = (PropertiesContentWidth - ActionButtonGap) / 2;
+            Button random = ActionButton("", ChooseRandomColor, "Màu ngẫu nhiên", colorActionWidth, DesktopIcon.Shuffle);
+            currentColor = ActionButton("", ChooseColor, "Màu đang dùng", colorActionWidth);
+            currentColor.Margin = Padding.Empty;
             currentColor.Name = "CurrentColor";
             currentColor.AccessibleName = "Màu đang dùng";
             currentColor.MouseWheel += (sender, args) => CyclePalette(args.Delta);
-            inspectorRows.Controls.Add(Row(colorPicker, random, currentColor));
+            inspectorRows.Controls.Add(Row(random, currentColor));
 
             AddHeading(inspectorRows, "Văn bản");
             textBackground.Text = "Tô nền chữ";
-            textBackground.AutoSize = true;
-            textBackground.Margin = new Padding(3, 2, 0, 5);
+            textBackground.Font = DesktopStyle.ControlLabel;
+            textBackground.AccessibleName = textBackground.Text;
+            textBackground.Glyph = DesktopIcon.Text;
+            textBackground.Size = new Size(PropertiesContentWidth, ToolButtonHeight);
+            textBackground.Margin = Padding.Empty;
             textBackground.CheckedChanged += (sender, args) => ChangeTextBackground();
             inspectorRows.Controls.Add(textBackground);
 
             AddHeading(inspectorRows, "Thu phóng");
-            zoomStatus.Width = 46;
-            zoomStatus.Height = 29;
+            zoomStatus.Width = 52;
+            zoomStatus.Height = ButtonHeight;
+            zoomStatus.Margin = Padding.Empty;
             zoomStatus.TextAlign = ContentAlignment.MiddleRight;
             inspectorRows.Controls.Add(Row(
-                ActionButton("−", () => canvas.ChangeZoom(0.8f), "Thu nhỏ (Ctrl+cuộn chuột)", 29),
-                ActionButton("1:1", () => canvas.SetZoom(1), "Về tỉ lệ 1:1", 34),
-                ActionButton("+", () => canvas.ChangeZoom(1.25f), "Phóng to (Ctrl+cuộn chuột)", 29),
-                ActionButton("⤢", canvas.Fit, "Vừa khung (Ctrl+0)", 30), zoomStatus));
+                ActionButton("", () => canvas.ChangeZoom(0.8f), "Thu nhỏ (Ctrl+cuộn chuột)", 42, DesktopIcon.ZoomOut),
+                ActionButton("1:1", () => canvas.SetZoom(1), "Về tỉ lệ 1:1", 42),
+                ActionButton("", () => canvas.ChangeZoom(1.25f), "Phóng to (Ctrl+cuộn chuột)", 42, DesktopIcon.ZoomIn),
+                ActionButton("", canvas.Fit, "Vừa khung (Ctrl+0)", 42, DesktopIcon.Fit), zoomStatus));
 
             AddHeading(inspectorRows, "Biến đổi");
             inspectorRows.Controls.Add(Row(
-                ActionButton("↔", () => Transform(EditorTransform.FlipHorizontal), "Lật ngang", 43),
-                ActionButton("↕", () => Transform(EditorTransform.FlipVertical), "Lật dọc", 43),
-                ActionButton("⟲", () => Transform(EditorTransform.RotateLeft), "Xoay trái 90°", 43),
-                ActionButton("⟳", () => Transform(EditorTransform.RotateRight), "Xoay phải 90°", 43)));
+                ActionButton("", () => Transform(EditorTransform.FlipHorizontal), "Lật ngang", 55, DesktopIcon.FlipHorizontal),
+                ActionButton("", () => Transform(EditorTransform.FlipVertical), "Lật dọc", 55, DesktopIcon.FlipVertical),
+                ActionButton("", () => Transform(EditorTransform.RotateLeft), "Xoay trái 90°", 55, DesktopIcon.RotateLeft),
+                ActionButton("", () => Transform(EditorTransform.RotateRight), "Xoay phải 90°", 55, DesktopIcon.RotateRight)));
             Label transformHint = LabelFor("Áp dụng cho vùng chọn hoặc toàn ảnh.", false);
-            transformHint.MaximumSize = new Size(192, 0);
+            transformHint.MaximumSize = new Size(PropertiesContentWidth, 0);
             transformHint.AutoSize = true;
-            transformHint.Margin = new Padding(3, 3, 0, 3);
+            transformHint.Margin = new Padding(0, 4, 0, 4);
             inspectorRows.Controls.Add(transformHint);
             inspector.Controls.Add(inspectorRows);
 
@@ -278,13 +307,13 @@ namespace ScreenShotToolNative
             UpdateTitleBar();
         }
 
-        private Button ActionButton(string label, Action click, string hint, int width)
+        private DesktopButton ActionButton(string label, Action click, string hint, int width, DesktopIcon glyph = DesktopIcon.None)
         {
-            var button = new Button
+            var button = new DesktopButton
             {
-                Text = label, Width = width, Height = 31, FlatStyle = FlatStyle.Flat,
-                TabStop = true, Margin = new Padding(2, 0, 2, 2), UseVisualStyleBackColor = false,
-                AccessibleName = hint
+                Text = label, Width = width, Height = ButtonHeight, Font = DesktopStyle.ControlLabel,
+                TabStop = true, Margin = new Padding(0, 0, ActionButtonGap, 0),
+                AccessibleName = hint, Glyph = glyph
             };
             button.Click += (sender, args) => click();
             toolTip.SetToolTip(button, hint);
@@ -296,8 +325,8 @@ namespace ScreenShotToolNative
         {
             return new Label
             {
-                Text = text, Height = 26, AutoSize = !bold, Margin = new Padding(2, 0, 0, 0),
-                Font = bold ? new Font(Font, FontStyle.Bold) : Font,
+                Text = text, Height = 26, AutoSize = !bold, Margin = Padding.Empty,
+                Font = bold ? DesktopStyle.Heading : Font,
                 TextAlign = ContentAlignment.MiddleLeft
             };
         }
@@ -315,8 +344,8 @@ namespace ScreenShotToolNative
         private void AddHeading(FlowLayoutPanel rows, string text)
         {
             Label heading = LabelFor(text, true);
-            heading.Width = 188;
-            heading.Margin = new Padding(2, 7, 0, 0);
+            heading.Width = PropertiesContentWidth;
+            heading.Margin = new Padding(0, 8, 0, 0);
             rows.Controls.Add(heading);
         }
 
@@ -330,14 +359,14 @@ namespace ScreenShotToolNative
                 drawerVisible = false;
             wideInspector = wide;
             bool show = wide ? inspectorVisible : drawerVisible;
-            int side = Math.Min(ScalePixels(224), workspace.ClientSize.Width);
+            int inset = wide ? 0 : ScalePixels(6);
+            int side = Math.Min(ScalePixels(PropertiesWidth), Math.Max(0, workspace.ClientSize.Width - 2 * inset));
             int canvasWidth = workspace.ClientSize.Width - (wide && show ? side : 0);
             int height = workspace.ClientSize.Height;
             canvas.SetBounds(0, 0, Math.Max(0, canvasWidth), Math.Max(0, height));
             inspector.Visible = show;
             if (show)
             {
-                int inset = wide ? 0 : ScalePixels(6);
                 inspector.SetBounds(workspace.ClientSize.Width - side - inset, inset, side, Math.Max(0, height - 2 * inset));
                 inspector.BringToFront();
             }
@@ -377,7 +406,7 @@ namespace ScreenShotToolNative
             try
             {
                 strokeWidth.Value = Math.Max(1, Math.Min(50, settings.DrawWidth));
-                strokeSlider.Value = (int)strokeWidth.Value;
+                strokeSlider.Value = strokeWidth.Value;
             }
             finally
             {
@@ -398,18 +427,23 @@ namespace ScreenShotToolNative
         private void ApplyTheme()
         {
             dark = settings.DarkTheme;
-            chrome = dark ? Color.FromArgb(40, 34, 32) : Color.FromArgb(255, 251, 247);
-            panel = dark ? Color.FromArgb(48, 41, 38) : Color.FromArgb(248, 242, 236);
-            stage = dark ? Color.FromArgb(28, 25, 24) : Color.FromArgb(229, 223, 219);
-            foreground = dark ? Color.FromArgb(251, 240, 232) : Color.FromArgb(44, 32, 26);
-            muted = dark ? Color.FromArgb(208, 183, 169) : Color.FromArgb(100, 75, 63);
-            border = dark ? Color.FromArgb(83, 65, 56) : Color.FromArgb(216, 197, 186);
-            accent = dark ? Color.FromArgb(250, 174, 125) : Color.FromArgb(145, 73, 44);
-            accentFill = dark ? Color.FromArgb(97, 58, 38) : Color.FromArgb(250, 219, 200);
-            accentText = dark ? Color.FromArgb(255, 221, 194) : Color.FromArgb(101, 45, 24);
+            theme = DesktopStyle.For(dark);
+            themeButton.Glyph = dark ? DesktopIcon.Sun : DesktopIcon.Moon;
+            chrome = theme.Window;
+            panel = theme.Panel;
+            stage = theme.Stage;
+            foreground = theme.Text;
+            muted = theme.Muted;
+            border = theme.Line;
+            accent = theme.Accent;
             ApplyControlTheme(this, chrome);
+            ApplyControlTheme(rail, panel);
+            ApplyControlTheme(status, panel);
             ApplyControlTheme(inspector, panel);
             ApplyControlTheme(canvas, stage);
+            strokeWidth.ApplyTheme(theme);
+            strokeSlider.Apply(theme);
+            textBackground.ApplyTheme(theme);
             if (textEdit != null)
                 StyleTextInput();
             foreach (Button button in buttons)
@@ -423,16 +457,9 @@ namespace ScreenShotToolNative
             canvas.Invalidate();
         }
 
-        [DllImport("dwmapi.dll")]
-        private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
-
         private void UpdateTitleBar()
         {
-            if (!IsHandleCreated)
-                return;
-            const int immersiveDarkMode = 20;
-            int value = dark ? 1 : 0;
-            DwmSetWindowAttribute(Handle, immersiveDarkMode, ref value, sizeof(int));
+            (theme ?? DesktopStyle.For(dark)).ApplyCaption(this);
         }
 
         private void ApplyControlTheme(Control control, Color background)
@@ -448,11 +475,7 @@ namespace ScreenShotToolNative
 
         private void StyleButton(Button button, bool emphasized)
         {
-            button.BackColor = emphasized ? accentFill : (button.Parent?.BackColor ?? chrome);
-            button.ForeColor = emphasized ? accentText : foreground;
-            button.FlatAppearance.BorderColor = emphasized ? accent : border;
-            button.FlatAppearance.MouseOverBackColor = emphasized ? accentFill : panel;
-            button.FlatAppearance.MouseDownBackColor = accentFill;
+            ((DesktopButton)button).Apply(theme ?? DesktopStyle.For(dark), emphasized);
         }
 
         private void StyleSwatches()
@@ -501,7 +524,7 @@ namespace ScreenShotToolNative
 
         private void ChooseColor()
         {
-            using (var dialog = new ColorDialog { Color = settings.DrawColor, FullOpen = true })
+            using (var dialog = new DesktopColorDialog(settings))
             {
                 if (dialog.ShowDialog(this) == DialogResult.OK)
                     ChangeColor(dialog.Color);
@@ -544,6 +567,7 @@ namespace ScreenShotToolNative
                 pendingText = pendingText.WithText(pendingText.Text, textBackground.Checked);
                 StyleTextInput();
                 RefreshTextPreview();
+                textEdit.Focus();
                 return;
             }
             UpdateSelected(annotation => annotation.Tool == EditorTool.Text
@@ -605,9 +629,8 @@ namespace ScreenShotToolNative
                     ShowFileError("Không lưu được ảnh", error);
                     return;
                 }
-                if (MessageBox.Show(this, "Đã lưu ảnh vào " + dialog.FileName +
-                    Environment.NewLine + Environment.NewLine + "Tiếp tục chỉnh sửa ảnh?", "Đã lưu ảnh",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1) == DialogResult.No)
+                if (DesktopMessage.Show(settings, "Đã lưu ảnh", dialog.FileName,
+                    this, "Tiếp tục chỉnh sửa", "Đóng editor") == DialogResult.No)
                     Close();
             }
         }
@@ -615,7 +638,7 @@ namespace ScreenShotToolNative
         private void ShowFileError(string title, Exception error)
         {
             settings.Log(title + ". " + error);
-            MessageBox.Show(this, error.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            DesktopMessage.Show(settings, title, error.Message, this);
         }
 
         private void CopyImage()
@@ -639,7 +662,7 @@ namespace ScreenShotToolNative
         private void PinImage()
         {
             CommitText();
-            CaptureService.Pin(document.Render());
+            CaptureService.Pin(document.Render(), dark);
         }
 
         private void Undo()
@@ -750,6 +773,9 @@ namespace ScreenShotToolNative
                 if (keyData == Keys.Escape) { CancelText(); canvas.Focus(); return true; }
                 return base.ProcessCmdKey(ref message, keyData);
             }
+            if (strokeWidth.Input.Focused && (keyData == (Keys.Control | Keys.A) ||
+                keyData == (Keys.Control | Keys.C) || keyData == (Keys.Control | Keys.X) || keyData == (Keys.Control | Keys.V)))
+                return base.ProcessCmdKey(ref message, keyData);
             if (Matches(undoKey, keyData)) { Undo(); return true; }
             if (Matches(redoKey, keyData)) { Redo(); return true; }
             if (Matches(deleteKey, keyData)) { DeleteSelection(); return true; }

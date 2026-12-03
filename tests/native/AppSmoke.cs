@@ -30,6 +30,9 @@ namespace ScreenShotToolNative
                 }
                 Require(arguments.Length == 0, "Expected --live-startup <native EXE> or no arguments.");
                 VerifySettingsAndHistory(directory);
+                VerifyColorPicker();
+                VerifyIconSet();
+                VerifyShortcutFields();
                 VerifyCompatibleRelease();
                 VerifyStartupRegistration(directory);
                 Console.WriteLine("Native app settings, history tray, startup registration, and update selection passed.");
@@ -88,6 +91,89 @@ namespace ScreenShotToolNative
                 ((ToolStripMenuItem)historyMenu.DropDownItems[9]).PerformClick();
                 Require(history.Entries().Length == 0, "Clearing history from the tray.");
                 menu.Close();
+            }
+        }
+
+        private static void VerifyColorPicker()
+        {
+            foreach (string theme in new[] { "light", "dark" })
+            {
+                var settings = new AppSettings { Theme = theme, DrawColor = Color.Orange };
+                using (var dialog = new DesktopColorDialog(settings))
+                {
+                    var grid = dialog.Controls.OfType<TableLayoutPanel>().Single();
+                    var hex = grid.Controls.OfType<TextBox>().Single();
+                    var sliders = grid.Controls.OfType<NumericUpDown>().ToArray();
+                    var hue = grid.Controls.OfType<TrackBar>().Single();
+                    var confirm = (Button)dialog.AcceptButton;
+                    Require(hex.Text == "#FFA500", "The custom color dialog did not load the active color.");
+                    hex.Text = "#BAD";
+                    Require(!confirm.Enabled && dialog.Color.ToArgb() == Color.Orange.ToArgb(),
+                        "The color dialog accepted incomplete hex.");
+                    hex.Text = "#FF0000";
+                    hue.Value = 120;
+                    Require(hex.Text == "#00FF00" && sliders[1].Value == 255,
+                        "Changing the hue did not synchronize the new color and RGB.");
+                    sliders[0].Value = 32;
+                    Require(hex.Text == "#20FF00" && dialog.Color.ToArgb() == Color.FromArgb(32, 255, 0).ToArgb(),
+                        "The RGB controls did not synchronize the preview.");
+                    Require(settings.DrawColor.ToArgb() == Color.Orange.ToArgb(),
+                        "Previewing a color changed the saved settings while the dialog was open.");
+                }
+            }
+        }
+
+        private static void VerifyShortcutFields()
+        {
+            var settings = new AppSettings { Theme = "dark", CaptureHotkey = "Ctrl+Alt+F11" };
+            using (var dialog = new HotkeyDialog(settings) { Opacity = 0 })
+            {
+                dialog.Show();
+                var fields = dialog.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<DesktopField>().ToArray();
+                Require(fields.Length == 5 && fields.All(field => field.Input.BorderStyle == BorderStyle.None &&
+                    field.Left == fields[0].Left && field.Width == fields[0].Width),
+                    "Shortcut fields did not keep their unified alignment and style.");
+                var capture = fields[0].Input;
+                var save = (Button)dialog.AcceptButton;
+                var onKeyDown = typeof(TextBox).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic);
+                onKeyDown.Invoke(capture, new object[] { new KeyEventArgs(Keys.Control | Keys.Alt | Keys.F10) });
+                Require(capture.Text == "Ctrl+Alt+F10" && save.Enabled, "The styled field did not record the shortcut.");
+                fields[1].Input.Text = capture.Text;
+                Require(!save.Enabled, "Duplicate shortcuts could be saved.");
+                fields[1].Input.Text = "Ctrl+Z";
+                save.PerformClick();
+                Require(dialog.DialogResult == DialogResult.OK && settings.CaptureHotkey == "Ctrl+Alt+F10",
+                    "The recorded shortcut was not saved.");
+            }
+        }
+
+        private static void VerifyIconSet()
+        {
+            foreach (DesktopIcon glyph in Enum.GetValues(typeof(DesktopIcon)))
+            {
+                if (glyph == DesktopIcon.None)
+                    continue;
+                foreach (int size in new[] { 16, 20, 24 })
+                {
+                    using (var frame = new Bitmap(size, size))
+                    {
+                        using (var graphics = Graphics.FromImage(frame))
+                            DesktopIcons.Draw(graphics, glyph, new Rectangle(Point.Empty, frame.Size), Color.Orange, size);
+                        int ink = 0;
+                        for (int y = 0; y < size; y++)
+                            for (int x = 0; x < size; x++)
+                                if (frame.GetPixel(x, y).A > 100)
+                                    ink++;
+                        Require(ink >= 8 && frame.GetPixel(0, 0).A == 0 && frame.GetPixel(size - 1, size - 1).A == 0,
+                            "Missing or clipped desktop icon: " + glyph + " at " + size + " px.");
+                    }
+                }
+            }
+            using (var small = DesktopIcons.SmallAppIcon.ToBitmap())
+            {
+                Color center = small.GetPixel(small.Width / 2, small.Height / 2);
+                Require(center.A > 0 && center.R > center.B && small.GetPixel(0, 0).A == 0,
+                    "The system tray did not load the warm, transparent application icon from the executable.");
             }
         }
 

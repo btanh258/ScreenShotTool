@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')]
-    [string] $Version = '1.5.1',
+    [string] $Version = '1.5.2',
     [string] $OutputDirectory = (Join-Path $PSScriptRoot '..\dist\native'),
     [switch] $EditorSmoke,
     [switch] $CaptureSmoke,

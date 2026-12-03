@@ -28,8 +28,7 @@ namespace ScreenShotToolNative
         private readonly Func<Point> cursorPosition;
         private readonly Action<Bitmap> publish;
         private readonly Color accent;
-        private readonly Color card;
-        private readonly Color text;
+        private readonly DesktopStyle theme;
         private readonly Timer focusKeys;
         private List<Rectangle> uiTargets = new List<Rectangle>();
         private Point pointer;
@@ -55,9 +54,9 @@ namespace ScreenShotToolNative
                 bounds.Offset(-desktop.X, -desktop.Y);
                 return bounds;
             });
-            accent = Color.FromArgb(255, 177, 91);
-            card = dark ? Color.FromArgb(34, 29, 27) : Color.FromArgb(255, 248, 239);
-            text = dark ? Color.FromArgb(255, 241, 225) : Color.FromArgb(49, 33, 25);
+            theme = DesktopStyle.For(dark);
+            accent = DesktopStyle.CaptureAccent;
+            Font = DesktopStyle.Body;
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -283,8 +282,7 @@ namespace ScreenShotToolNative
             {
                 Close();
                 Trace.TraceError("Could not crop the capture: {0}", exception);
-                MessageBox.Show(exception.Message, "Không thể chụp vùng đã chọn", MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
+                DesktopMessage.ShowWithTheme(theme, "Không thể chụp vùng đã chọn", exception.Message);
                 return;
             }
 
@@ -308,10 +306,10 @@ namespace ScreenShotToolNative
             if (!monitor.IsEmpty)
             {
                 DrawCrosshairs(graphics, ClientRectangle);
-                if (!anchor.HasValue)
-                    DrawHint(graphics, monitor);
                 if (!selection.IsEmpty)
                     DrawSelection(graphics, selection, monitor);
+                if (!anchor.HasValue)
+                    DrawHint(graphics, monitor);
                 DrawMagnifier(graphics, monitor);
             }
         }
@@ -346,11 +344,16 @@ namespace ScreenShotToolNative
 
         private void DrawHint(Graphics graphics, Rectangle monitor)
         {
-            const string hint = "Kéo để chọn vùng   •   Bấm để chụp vùng nhận diện   •   Space: cửa sổ   •   Enter: màn hình   •   Esc: hủy";
-            var size = TextRenderer.MeasureText(graphics, hint, Font);
-            var bounds = new Rectangle(monitor.Left + Math.Max(8, (monitor.Width - size.Width - 24) / 2),
-                monitor.Top + 18, Math.Min(monitor.Width - 16, size.Width + 24), size.Height + 16);
-            DrawCard(graphics, bounds, hint);
+            if (monitor.Width < 64 || monitor.Height < 80)
+                return;
+            const string hint = "Space  Cửa sổ   ·   Enter  Toàn desktop   ·   Esc  Hủy";
+            int width = Math.Min(monitor.Width - 16, Math.Max(345, TextRenderer.MeasureText(graphics, hint, Font).Width + 32));
+            var bounds = new Rectangle(monitor.Left + (monitor.Width - width) / 2, monitor.Top + 18, width, 65);
+            DrawCard(graphics, bounds);
+            var title = new Rectangle(bounds.Left + 14, bounds.Top + 9, bounds.Width - 28, 22);
+            DrawLabel(graphics, "Kéo để chọn vùng hoặc bấm để chụp", title, DesktopStyle.Heading, theme.Text);
+            title.Offset(0, 24);
+            DrawLabel(graphics, hint, title, Font, theme.Muted);
         }
 
         private void DrawSelection(Graphics graphics, Rectangle selection, Rectangle monitor)
@@ -400,8 +403,7 @@ namespace ScreenShotToolNative
             var destination = new Rectangle(lensX + (available.X - sample.X) * LensZoom,
                 y + (available.Y - sample.Y) * LensZoom, available.Width * LensZoom, available.Height * LensZoom);
 
-            using (var fill = new SolidBrush(card))
-                graphics.FillRectangle(fill, x, y, LensCardWidth, LensSize);
+            DrawCard(graphics, new Rectangle(x, y - 4, LensCardWidth, LensSize + LensCaptionHeight + 8));
             graphics.FillRectangle(Brushes.Black, lens);
             var state = graphics.Save();
             graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
@@ -419,7 +421,6 @@ namespace ScreenShotToolNative
                     graphics.DrawLine(grid, lensX + offset, y, lensX + offset, y + LensSize);
                     graphics.DrawLine(grid, lensX, y + offset, lensX + LensSize, y + offset);
                 }
-                graphics.DrawRectangle(border, x, y, LensCardWidth, LensSize);
                 graphics.DrawLine(cross, lensX, y + middle, lensX + LensSize, y + middle);
                 graphics.DrawLine(cross, lensX + middle, y, lensX + middle, y + LensSize);
                 graphics.DrawRectangle(border, lensX + middle, y + middle, LensZoom, LensZoom);
@@ -429,26 +430,40 @@ namespace ScreenShotToolNative
             string readout = string.Format("{0}, {1}   #{2:X2}{3:X2}{4:X2}", pointer.X + desktop.X,
                 pointer.Y + desktop.Y, pixel.R, pixel.G, pixel.B);
             var caption = new Rectangle(x, y + LensSize, LensCardWidth, LensCaptionHeight);
-            DrawCard(graphics, caption, readout, 20);
+            DrawLabel(graphics, readout, new Rectangle(caption.Left + 8, caption.Top, caption.Width - 28, caption.Height),
+                Font, theme.Text);
             using (var swatch = new SolidBrush(pixel))
             {
                 var swatchBounds = new Rectangle(caption.Right - 16, caption.Top + 7, 10, 10);
                 graphics.FillRectangle(swatch, swatchBounds);
-                using (var outline = new Pen(text))
+                using (var outline = new Pen(theme.Line))
                     graphics.DrawRectangle(outline, swatchBounds);
             }
         }
 
-        private void DrawCard(Graphics graphics, Rectangle bounds, string label, int rightInset = 0)
+        private void DrawCard(Graphics graphics, Rectangle bounds, string label)
         {
-            using (var fill = new SolidBrush(card))
-            using (var outline = new Pen(accent))
+            DrawCard(graphics, bounds);
+            DrawLabel(graphics, label, bounds, Font, theme.Text);
+        }
+
+        private void DrawCard(Graphics graphics, Rectangle bounds)
+        {
+            var state = graphics.Save();
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = DesktopStyle.Rounded(bounds, 8))
+            using (var fill = new SolidBrush(theme.Window))
+            using (var outline = new Pen(theme.Line))
             {
-                graphics.FillRectangle(fill, bounds);
-                graphics.DrawRectangle(outline, bounds);
+                graphics.FillPath(fill, path);
+                graphics.DrawPath(outline, path);
             }
-            bounds.Width -= rightInset;
-            TextRenderer.DrawText(graphics, label, Font, bounds, text, TextFormatFlags.HorizontalCenter |
+            graphics.Restore(state);
+        }
+
+        private static void DrawLabel(Graphics graphics, string label, Rectangle bounds, Font font, Color color)
+        {
+            TextRenderer.DrawText(graphics, label, font, bounds, color, TextFormatFlags.HorizontalCenter |
                 TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         }
 

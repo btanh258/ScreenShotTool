@@ -7,6 +7,14 @@ phiên bản theo [Semantic Versioning](https://semver.org/lang/vi/).
 
 _(chưa có thay đổi)_
 
+## [1.5.2] — 2026-12-03
+
+- Từ bản native **v1.5.1**, chọn **Kiểm tra cập nhật** trong khay hệ thống, xác nhận rồi đợi ứng dụng tự khởi động lại.
+- Làm mới giao diện Windows 11 với tông nâu cam sáng/tối, biểu tượng ứng dụng mới và bộ icon đồng bộ trong editor, menu và hộp thoại.
+- Bấm vào phần nội dung của thông báo chụp để mở editor, hoặc chọn **Ghim** để ghim ảnh ngay.
+- Thẳng hàng và tăng vùng bấm trong editor. **Tô nền chữ** là nút bật/tắt, ô độ dày nét có nút trừ và cộng, ô gán phím tắt dùng kiểu nhập mới.
+- Hàng màu có hai nút cùng chiều rộng. Chọn màu ngẫu nhiên bằng nút bên trái hoặc bấm ô màu hiện tại để mở bảng màu tùy chỉnh.
+
 ## [1.5.1] — 2026-12-03
 
 - Bản native cho Windows 10/11 x64 với .NET Framework 4.8 trở lên. Cài mới bằng `ScreenShotTool-native.exe`. Một EXE chứa cả codec WebP.
@@ -177,7 +185,8 @@ _(chưa có thay đổi)_
 - Bản phát hành đầu tiên: chụp màn hình bằng `Alt+X`, nhận diện cửa sổ/vùng UI, sao
   chép clipboard, editor có annotation, tray icon, khởi động cùng Windows.
 
-[Chưa phát hành]: https://github.com/btanh258/ScreenShotTool/compare/v1.5.1...HEAD
+[Chưa phát hành]: https://github.com/btanh258/ScreenShotTool/compare/v1.5.2...HEAD
+[1.5.2]: https://github.com/btanh258/ScreenShotTool/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.6...v1.5.1
 [1.4.6]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.5...v1.4.6
 [1.4.5]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.4...v1.4.5

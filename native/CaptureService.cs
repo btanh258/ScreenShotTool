@@ -107,8 +107,7 @@ namespace ScreenShotToolNative
                 EndCapture();
                 if (settings != null)
                     settings.Log("Không thể chụp màn hình. " + exception.Message);
-                MessageBox.Show(exception.Message, "Không thể chụp màn hình", MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
+                DesktopMessage.ShowWithTheme(DesktopStyle.For(settings?.DarkTheme ?? false), "Không thể chụp màn hình", exception.Message);
             }
             finally
             {
@@ -165,7 +164,9 @@ namespace ScreenShotToolNative
             CaptureNative.WriteClipboard(image, CaptureNative.EncodePng(image));
         }
 
-        public static void Pin(Bitmap image)
+        public static void Pin(Bitmap image) => Pin(image, false);
+
+        internal static void Pin(Bitmap image, bool dark)
         {
             if (image == null)
                 throw new ArgumentNullException(nameof(image));
@@ -173,7 +174,7 @@ namespace ScreenShotToolNative
             PinnedCapture created = null;
             try
             {
-                created = new PinnedCapture(image);
+                created = new PinnedCapture(image, dark);
                 created.Show();
                 created.Activate();
             }

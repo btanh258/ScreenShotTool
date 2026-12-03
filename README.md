@@ -6,6 +6,8 @@
 
 ScreenShotTool là công cụ chụp và chú thích ảnh cho Windows. Bản native dùng C# và WinForms, chạy nền trong khay hệ thống, chụp nhanh qua phím tắt, tự nhận diện cửa sổ và vùng giao diện, rồi sao chép ảnh vào clipboard. Bản Python/Tkinter tiếp tục có mặt để phục vụ các bản cài hiện tại.
 
+Giao diện bản native dùng tông nâu cam ở cả chế độ sáng và tối. Menu khay, lớp phủ chụp, editor và các hộp thoại của ứng dụng dùng cùng bảng màu. Cửa sổ chọn và lưu tệp sử dụng giao diện chuẩn của Windows.
+
 - **Tự cập nhật** từ GitHub Releases: bấm một lần là tool tải bản mới, thay thế chính nó và khởi động lại — không cần tải lại thủ công.
 - **Hoàn tác 200 bước** không tốn bộ nhớ, vì các bước chỉ đổi annotation dùng chung một ảnh gốc.
 - **Giao diện sáng/tối** chuyển ngay trong editor, giữ nguyên ảnh và lịch sử.
@@ -66,7 +68,7 @@ Biểu tượng `icon_ScreenShotTool.ico` phải nằm cạnh mã nguồn. Một
 - `Esc`: hủy lần chụp hiện tại.
 - `Enter`: chụp toàn bộ desktop ảo, kể cả khi có nhiều màn hình.
 - `Space`: chụp cửa sổ dưới con trỏ. Khi con trỏ ở vùng nền, phím này chụp toàn bộ desktop ảo.
-- Ảnh sau khi chụp được sao chép vào clipboard nếu clipboard khả dụng. Toast kết quả cho phép mở ảnh trong editor hoặc **ghim** ảnh lên màn hình.
+- Ảnh sau khi chụp được sao chép vào clipboard nếu clipboard khả dụng. Bấm **Ghim** để ghim ảnh ngay hoặc bấm phần còn lại của thông báo để mở editor.
 
 #### Chụp có hẹn giờ
 
@@ -76,7 +78,7 @@ Hữu ích khi cần mở menu, chờ tooltip hiện, hoặc chờ animation ch�
 
 #### Ghim ảnh lên màn hình
 
-Bấm **Ghim** trên toast kết quả (hoặc mở ảnh rồi dùng cùng nút) để giữ ảnh trong một cửa sổ không viền, luôn nổi trên các cửa sổ khác. Dùng để đối chiếu ảnh tham chiếu với nội dung đang làm.
+Bấm **Ghim** trên thông báo kết quả hoặc trong editor để giữ ảnh trong một cửa sổ không viền, luôn nổi trên các cửa sổ khác. Dùng để đối chiếu ảnh tham chiếu với nội dung đang làm.
 
 - Kéo chuột để di chuyển.
 - Lăn chuột để đổi độ mờ (25%–100%).
@@ -211,7 +213,7 @@ Cần Windows x64 với .NET Framework 4.8+, một .NET SDK có Roslyn, và Visu
 .\dist\native\ScreenShotTool-native.exe
 ```
 
-EXE chứa codec và thông báo giấy phép libwebp. Thông báo cũng được xuất thành `dist/native/ScreenShotTool-native-LICENSE.txt`. Có thể truyền `-Version 1.5.1` để đặt phiên bản.
+EXE chứa codec và thông báo giấy phép libwebp. Thông báo cũng được xuất thành `dist/native/ScreenShotTool-native-LICENSE.txt`. Có thể truyền `-Version 1.5.2` để đặt phiên bản.
 
 ### Bản Python
 
@@ -233,11 +235,11 @@ Bật `validate_only` khi chạy workflow từ tab **Actions** để kiểm tra 
 Để tạo bộ tệp phát hành trong máy, build đúng phiên bản rồi chạy lệnh sau.
 
 ```powershell
-.\native\Build.ps1 -Version 1.5.1
-.\native\PackageRelease.ps1 -Tag v1.5.1
+.\native\Build.ps1 -Version 1.5.2
+.\native\PackageRelease.ps1 -Tag v1.5.2
 ```
 
-Các tệp nằm trong `dist/release/v1.5.1/`. EXE chính, EXE tương thích và EXE trong ZIP có cùng nội dung. `SHA256SUMS.txt` chứa mã kiểm tra của từng tệp phát hành.
+Các tệp nằm trong `dist/release/v1.5.2/`. EXE chính, EXE tương thích và EXE trong ZIP có cùng nội dung. `SHA256SUMS.txt` chứa mã kiểm tra của từng tệp phát hành.
 
 ## Kiểm thử
 

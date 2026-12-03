@@ -46,12 +46,12 @@ namespace ScreenShotToolNative
                     {
                         if (response.StatusCode == HttpStatusCode.NotFound)
                         {
-                            Inform("Không tìm thấy bản phát hành công khai của ScreenShotTool.");
+                            DesktopMessage.Show(settings, Title, "Không tìm thấy bản phát hành công khai của ScreenShotTool.");
                             return false;
                         }
                         if (response.StatusCode == HttpStatusCode.Forbidden || (int)response.StatusCode == 429)
                         {
-                            Inform("GitHub đang giới hạn yêu cầu cập nhật. Hãy thử lại sau.");
+                            DesktopMessage.Show(settings, Title, "GitHub đang giới hạn yêu cầu cập nhật. Hãy thử lại sau.");
                             return false;
                         }
                         response.EnsureSuccessStatusCode();
@@ -59,18 +59,18 @@ namespace ScreenShotToolNative
                     }
                     if (release == null)
                     {
-                        if (MessageBox.Show("Chưa có bản phát hành tương thích với ScreenShotTool native. Mở trang phát hành?", Title,
-                            MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                        if (DesktopMessage.Show(settings, Title, "Chưa có bản phát hành tương thích với ScreenShotTool native.",
+                            confirm: "Mở trang phát hành") == DialogResult.Yes)
                             OpenBrowser(RepositoryUrl + "/releases", settings);
                         return false;
                     }
                     if (release.Version <= current)
                     {
-                        Inform("Bạn đang dùng bản mới nhất (" + current + ").");
+                        DesktopMessage.Show(settings, Title, "Bạn đang dùng bản mới nhất (" + current + ").");
                         return false;
                     }
-                    if (MessageBox.Show("Bản hiện tại " + current + "\nBản mới " + release.Version + "\n\nTải, cài đặt và khởi động lại ngay bây giờ?",
-                        Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    if (DesktopMessage.Show(settings, "Có bản cập nhật mới", "Bản hiện tại " + current + "\nBản mới " + release.Version +
+                        "\n\nScreenShotTool sẽ tải bản mới và khởi động lại.", confirm: "Cập nhật") != DialogResult.Yes)
                         return false;
 
                     string target = Application.ExecutablePath;
@@ -85,7 +85,7 @@ namespace ScreenShotToolNative
             catch (Exception error)
             {
                 settings.Log("Cập nhật thất bại. " + error.Message);
-                MessageBox.Show("Không cập nhật được ScreenShotTool.\n\n" + error.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                DesktopMessage.Show(settings, "Không cập nhật được ScreenShotTool", error.Message);
                 return false;
             }
             finally
@@ -272,7 +272,7 @@ namespace ScreenShotToolNative
                 if (File.Exists(failure))
                 {
                     settings.Log("Đã khôi phục bản cũ. " + File.ReadAllText(failure));
-                    MessageBox.Show("Bản cập nhật gặp lỗi. ScreenShotTool đã khôi phục bản trước đó.", Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    DesktopMessage.Show(settings, Title, "Bản cập nhật gặp lỗi. ScreenShotTool đã khôi phục bản trước đó.");
                 }
                 ThreadPool.QueueUserWorkItem(delegate
                 {
@@ -319,9 +319,5 @@ namespace ScreenShotToolNative
             catch (Exception error) { settings.Log(error.Message); }
         }
 
-        private static void Inform(string message)
-        {
-            MessageBox.Show(message, Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
     }
 }

@@ -145,12 +145,14 @@ namespace ScreenShotToolNative
                 Button toggle = FindButton(editor, "Bảng thuộc tính");
                 toggle.PerformClick();
                 Check(inspector.Visible, "The narrow inspector could not be opened.");
+                VerifyLargeControls(editor, (Panel)inspector);
                 Check(TriggerKey(editor, Keys.Escape) && !inspector.Visible, "Escape did not close the narrow drawer.");
                 ResizeForLayoutTest(editor, 1350, 735);
                 Check(inspector.Visible && inspector.Left >= canvas.Right,
                     $"Wide inspector not docked at {editor.ClientSize}, DPI {editor.DeviceDpi}, " +
                     $"workspace {canvas.Parent.ClientSize}, canvas {canvas.Bounds}, inspector {inspector.Bounds}, " +
                     $"visible {inspector.Visible}.");
+                VerifyStrokeField(editor, settings);
 
                 var document = (EditorDocument)typeof(EditorForm).GetField("document", PrivateInstance).GetValue(editor);
                 Point origin = ToCanvas(canvas, new PointF(20, 20));
@@ -168,8 +170,15 @@ namespace ScreenShotToolNative
                 Drag(canvas, label, label);
                 var input = canvas.Controls.OfType<TextBox>().Single();
                 input.Text = "Chú thích";
+                var background = (DesktopToggleButton)FindButton(editor, "Tô nền chữ");
+                background.PerformClick();
+                Check(background.Checked && background.AccessibilityObject.Role == AccessibleRole.CheckButton &&
+                    (background.AccessibilityObject.State & AccessibleStates.Checked) != 0 &&
+                    input.BackColor.ToArgb() == settings.DrawColor.ToArgb(),
+                    "The full-width text toggle did not update the composing text or report its checked state.");
                 TriggerKey(editor, Keys.Enter);
-                Check(document.Annotations[2].Text == "Chú thích", "Enter did not commit text.");
+                Check(document.Annotations[2].Text == "Chú thích" && document.Annotations[2].TextBackground,
+                    "Enter did not commit the text with its background.");
 
                 TriggerKey(editor, Keys.D1);
                 Check(TriggerKey(editor, Keys.Control | Keys.A) && TriggerKey(editor, Keys.Shift | Keys.Right),
@@ -194,12 +203,71 @@ namespace ScreenShotToolNative
                 settings.Save();
                 Check(light != editor.BackColor && document.Annotations.Length == 3,
                     "Switching themes did not recolor the live editor while preserving edits.");
+                TriggerKey(editor, Keys.Control | Keys.A);
+                background.PerformClick();
+                Check(!background.Checked && !document.Annotations[2].TextBackground &&
+                    (background.AccessibilityObject.State & AccessibleStates.Checked) == 0,
+                    "Turning off the background did not update the selected text.");
+                Check(TriggerKey(editor, Keys.Control | Keys.Z) && document.Annotations[2].TextBackground,
+                    "Undo did not restore the selected text background.");
                 TriggerKey(editor, Keys.D2);
                 Drag(canvas, ToCanvas(canvas, new PointF(12, 12)), ToCanvas(canvas, new PointF(201, 144)));
                 Check(document.Image.Width == 226, "A crop was applied before confirmation.");
                 Check(TriggerKey(editor, Keys.Enter) && document.Image.Size == new Size(189, 132),
                     "Enter did not apply the selected crop.");
             }
+        }
+
+        private static void VerifyLargeControls(EditorForm editor, Panel inspector)
+        {
+            float scale = editor.DeviceDpi / 96f;
+            var rail = (Panel)editor.Controls.Find("ToolRail", true).Single();
+            var ordered = rail.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().ToArray();
+            Check(ordered.Length == 11 && ordered.All(button => button.Width >= 124 * scale && button.Height >= 41 * scale &&
+                button.Left == ordered[0].Left && button.Right == ordered[0].Right),
+                "Tool buttons did not keep the same large size and alignment.");
+            var textBackground = (Button)FindButton(editor, "Tô nền chữ");
+            Check(textBackground.Width >= 242 * scale && textBackground.Height >= 41 * scale &&
+                textBackground.Left == FindButton(editor, "Màu đang dùng").Parent.Left,
+                "The text background button did not align with the large inspector rows.");
+            Check(FindButton(editor, "Hoàn tác").Height >= 37 * scale
+                && FindButton(editor, "Vừa khung (Ctrl+0)").Width >= 41 * scale,
+                "Undo and zoom did not keep their larger click targets.");
+
+            ResizeForLayoutTest(editor, 880, 530);
+            Check(rail.VerticalScroll.Visible && inspector.VerticalScroll.Visible &&
+                !rail.HorizontalScroll.Visible && !inspector.HorizontalScroll.Visible,
+                "Compact editor controls were clipped horizontally or could not scroll.");
+            var rotate = FindButton(editor, "Xoay phải 90°");
+            inspector.ScrollControlIntoView(rotate);
+            var rotateBounds = new Rectangle(inspector.PointToClient(rotate.PointToScreen(Point.Empty)), rotate.Size);
+            Check(inspector.ClientRectangle.Contains(rotateBounds), "The last property buttons were unreachable after scrolling.");
+        }
+
+        private static void VerifyStrokeField(EditorForm editor, AppSettings settings)
+        {
+            var field = (DesktopNumberField)typeof(EditorForm).GetField("strokeWidth", PrivateInstance).GetValue(editor);
+            var slider = (TrackBar)typeof(EditorForm).GetField("strokeSlider", PrivateInstance).GetValue(editor);
+            var up = field.Controls.OfType<DesktopButton>().Single(button => button.Glyph == DesktopIcon.Add);
+            var down = field.Controls.OfType<DesktopButton>().Single(button => button.Glyph == DesktopIcon.Dash);
+            Check(field.Input.BorderStyle == BorderStyle.None && field.Height >= 37 * editor.DeviceDpi / 96f,
+                "The stroke width editor did not use the styled field.");
+            up.PerformClick();
+            Check(field.Value == 5 && slider.Value == 5 && settings.DrawWidth == 5, "The increase button did not synchronize width.");
+            down.PerformClick();
+            Check(field.Value == 4 && slider.Value == 4, "The decrease button did not synchronize the slider.");
+            field.Input.Text = "27";
+            Check(field.Value == 27 && slider.Value == 27 && settings.DrawWidth == 27, "Typing a stroke width did not update all controls.");
+            var onKeyDown = typeof(TextBox).GetMethod("OnKeyDown", PrivateInstance);
+            field.Input.Text = "99";
+            Check(field.Value == 27, "An incomplete stroke width edit changed the live width.");
+            onKeyDown.Invoke(field.Input, new object[] { new KeyEventArgs(Keys.Enter) });
+            Check(field.Value == 50 && field.Input.Text == "50" && !up.Enabled, "Submitting the width did not clamp to the maximum.");
+            field.Input.Text = "";
+            onKeyDown.Invoke(field.Input, new object[] { new KeyEventArgs(Keys.Escape) });
+            Check(field.Input.Text == "50" && settings.DrawWidth == 50, "Canceling a width edit did not restore the committed number.");
+            slider.Value = 4;
+            Check(field.Value == 4 && field.Input.Text == "4" && settings.DrawWidth == 4, "Changing the slider did not refresh the width field.");
         }
 
         private static void ResizeForLayoutTest(EditorForm editor, int logicalWidth, int logicalHeight)
@@ -244,6 +312,10 @@ namespace ScreenShotToolNative
         private static void VerifyColoredSwatch(EditorForm editor, AppSettings settings, EditorDocument document)
         {
             Control swatch = editor.Controls.Find("CurrentColor", true).Single();
+            Button random = FindButton(editor, "Màu ngẫu nhiên");
+            Check(swatch.Parent.Controls.Count == 2 && swatch.Parent == random.Parent && swatch.Width == random.Width &&
+                swatch.Top == random.Top && swatch.Right == swatch.Parent.ClientSize.Width,
+                "The two color actions did not evenly fill their row.");
             Check(swatch.Visible && swatch.Text.Length == 0 && swatch.BackColor.ToArgb() == Color.Firebrick.ToArgb(),
                 "The color inspector did not display the initial color as a swatch without hex text.");
             CheckSwatchPaint(swatch);
@@ -259,7 +331,7 @@ namespace ScreenShotToolNative
             Check(swatch.Text.Length == 0 && swatch.BackColor.ToArgb() == settings.DrawColor.ToArgb(),
                 "A custom color did not update the swatch without adding visible text.");
             CheckSwatchPaint(swatch);
-            FindButton(editor, "Màu ngẫu nhiên").PerformClick();
+            random.PerformClick();
             Check(swatch.BackColor.ToArgb() == settings.DrawColor.ToArgb(), "Selecting a random color left the swatch out of sync.");
             settings.Theme = "dark";
             settings.Save();

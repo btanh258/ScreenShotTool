@@ -21,8 +21,80 @@ namespace ScreenShotToolNative
             CheckCaptureCancellation();
             CheckMixedDpiLayouts();
             CheckClipboardPayloads();
-            Console.WriteLine("Capture smoke passed: visual snapping, region selection, cancellation, PNG and DIB.");
+            CheckToastActivation();
+            Console.WriteLine("Capture smoke passed: visual snapping, region selection, cancellation, PNG, DIB and toast.");
             return 0;
+        }
+
+        private static void CheckToastActivation()
+        {
+            var clickTargets = new[] { new Point(30, 24), new Point(45, 68), new Point(155, 51),
+                new Point(180, 76), new Point(354, 22), new Point(250, 119), new Point(370, 100) };
+            foreach (Point location in clickTargets)
+            {
+                var image = new Bitmap(96, 54);
+                image.SetPixel(12, 10, Color.DarkOrange);
+                Bitmap opened = null;
+                using (var toast = new CaptureToast(image, false, true, 0, result => opened = result))
+                {
+                    toast.Present();
+                    var point = new Point(location.X * toast.ClientSize.Width / 384,
+                        location.Y * toast.ClientSize.Height / 128);
+                    var target = toast.GetChildAtPoint(point) as Button;
+                    Require(target != null && target == toast.AcceptButton, "A toast area has no editor action.");
+                    SendMouse(target.Handle, 0x0201, point, true);
+                    SendMouse(target.Handle, 0x0202, point, false);
+                    using (opened)
+                    {
+                        Require(toast.IsDisposed && opened != null && opened != image &&
+                            opened.GetPixel(12, 10) == Color.FromArgb(Color.DarkOrange.ToArgb()),
+                            "The toast action did not open an independent copy of the capture and close.");
+                    }
+                }
+            }
+
+            var capture = new Bitmap(96, 54);
+            using (var graphics = Graphics.FromImage(capture))
+                graphics.Clear(Color.DarkOrange);
+            bool editorOpened = false;
+            using (var toast = new CaptureToast(capture, true, true, 0, result =>
+            {
+                result.Dispose();
+                editorOpened = true;
+            }))
+            {
+                toast.Present();
+                var point = new Point(333 * toast.ClientSize.Width / 384, 79 * toast.ClientSize.Height / 128);
+                var pin = toast.GetChildAtPoint(point) as Button;
+                Require(pin != null && pin.Text == "Ghim", "The pin button was not reachable on the toast.");
+                Point pinPoint = pin.PointToClient(toast.PointToScreen(point));
+                SendMouse(pin.Handle, 0x0201, pinPoint, true);
+                SendMouse(pin.Handle, 0x0202, pinPoint, false);
+                using (var pinned = FindPinnedCapture())
+                {
+                    Require(toast.IsDisposed && !editorOpened && pinned != null && pinned.TopMost,
+                        "Clicking Ghim did not close the toast and show the pinned capture.");
+                    var source = (Bitmap)typeof(PinnedCapture).GetField("image",
+                        BindingFlags.Instance | BindingFlags.NonPublic).GetValue(pinned);
+                    Require(source != capture && source.Size == new Size(96, 54) &&
+                        source.GetPixel(12, 10).ToArgb() == Color.DarkOrange.ToArgb(),
+                        "The pinned window did not receive an independent copy of the source capture.");
+                    using (var rendered = new Bitmap(pinned.Width, pinned.Height))
+                    {
+                        pinned.DrawToBitmap(rendered, pinned.ClientRectangle);
+                        Require(rendered.GetPixel(rendered.Width / 2, rendered.Height / 2).ToArgb() == Color.DarkOrange.ToArgb(),
+                            "The pinned window did not render the source capture.");
+                    }
+                }
+            }
+        }
+
+        private static Form FindPinnedCapture()
+        {
+            foreach (Form form in Application.OpenForms)
+                if (form is PinnedCapture)
+                    return form;
+            return null;
         }
 
         private static void CheckVisualSnapping()

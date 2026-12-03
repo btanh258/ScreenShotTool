@@ -76,7 +76,6 @@ namespace ScreenShotToolNative
         private readonly StartupRegistration startup;
         private readonly ContextMenuStrip menu;
         private readonly NotifyIcon tray;
-        private readonly Icon icon;
         private readonly GlobalHotkey hotkey;
         private readonly Control dispatcher = new Control();
         private readonly CaptureHistory history;
@@ -90,29 +89,32 @@ namespace ScreenShotToolNative
             this.settings = settings;
             this.startup = startup ?? new StartupRegistration(Registry.CurrentUser, Application.ExecutablePath);
             history = new CaptureHistory(settings);
-            icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? (Icon)SystemIcons.Application.Clone();
-            menu = new ContextMenuStrip();
-            captureItem = Add(menu.Items, "Chụp màn hình", () => QueueCapture(0));
-            var delayed = Add(menu.Items, "Chụp sau");
+            menu = new ContextMenuStrip { Font = DesktopStyle.Body, Padding = new Padding(4, 5, 4, 5) };
+            captureItem = Add(menu.Items, "Chụp màn hình", () => QueueCapture(0), DesktopIcon.Capture);
+            var delayed = Add(menu.Items, "Chụp sau", glyph: DesktopIcon.Timer);
+            delayed.DropDown.Opened += (sender, args) => DesktopStyle.RoundMenu(delayed.DropDown);
             Add(delayed.DropDownItems, "Ngay lập tức", () => QueueCapture(0));
             foreach (int delay in new[] { 3, 5, 10 })
                 Add(delayed.DropDownItems, delay + " giây", () => QueueCapture(delay));
-            startupItem = Add(menu.Items, "Khởi động cùng Windows", ToggleStartup);
+            startupItem = Add(menu.Items, "Khởi động cùng Windows", ToggleStartup, DesktopIcon.Power);
             menu.Items.Add(new ToolStripSeparator());
-            Add(menu.Items, "Mở ảnh…", SelectImage);
-            historyItem = Add(menu.Items, "Ảnh gần đây");
+            Add(menu.Items, "Mở ảnh…", SelectImage, DesktopIcon.Folder);
+            historyItem = Add(menu.Items, "Ảnh gần đây", glyph: DesktopIcon.History);
+            historyItem.DropDown.Opened += (sender, args) => DesktopStyle.RoundMenu(historyItem.DropDown);
             menu.Items.Add(new ToolStripSeparator());
-            updateItem = Add(menu.Items, "Kiểm tra cập nhật", CheckForUpdates);
-            Add(menu.Items, "Giới thiệu (v" + Program.VersionText + ")", ShowAbout);
+            updateItem = Add(menu.Items, "Kiểm tra cập nhật", CheckForUpdates, DesktopIcon.Refresh);
+            Add(menu.Items, "Giới thiệu (v" + Program.VersionText + ")", ShowAbout, DesktopIcon.Info);
             menu.Items.Add(new ToolStripSeparator());
-            Add(menu.Items, "Thoát", ExitThread);
+            Add(menu.Items, "Thoát", ExitThread, DesktopIcon.Exit);
             menu.Opening += (sender, args) =>
             {
                 RefreshStartup();
                 PopulateHistory();
+                ApplyMenuTheme(menu, new DesktopMenuRenderer(DesktopStyle.For(settings.DarkTheme)));
             };
+            menu.Opened += (sender, args) => DesktopStyle.RoundMenu(menu);
 
-            tray = new NotifyIcon { Text = "Công cụ Chụp màn hình", Icon = icon, ContextMenuStrip = menu, Visible = true };
+            tray = new NotifyIcon { Text = "Công cụ Chụp màn hình", Icon = DesktopIcons.SmallAppIcon, ContextMenuStrip = menu, Visible = true };
             tray.MouseDoubleClick += (sender, args) => { if (args.Button == MouseButtons.Left) QueueCapture(0); };
             hotkey = new GlobalHotkey(() => QueueCapture(0));
             var dispatcherHandle = dispatcher.Handle;
@@ -121,13 +123,22 @@ namespace ScreenShotToolNative
             RefreshSettings();
         }
 
-        private static ToolStripMenuItem Add(ToolStripItemCollection items, string label, Action action = null)
+        private static ToolStripMenuItem Add(ToolStripItemCollection items, string label, Action action = null,
+            DesktopIcon glyph = DesktopIcon.None)
         {
-            var menuItem = new ToolStripMenuItem(label);
+            var menuItem = new ToolStripMenuItem(label) { Padding = new Padding(4, 4, 10, 4), Tag = glyph };
             if (action != null)
                 menuItem.Click += (sender, args) => action();
             items.Add(menuItem);
             return menuItem;
+        }
+
+        private static void ApplyMenuTheme(ToolStrip strip, ToolStripRenderer renderer)
+        {
+            strip.Renderer = renderer;
+            foreach (var item in strip.Items.OfType<ToolStripMenuItem>())
+                if (item.HasDropDownItems)
+                    ApplyMenuTheme(item.DropDown, renderer);
         }
 
         internal void OnFirstMessage(Action callback)
@@ -137,7 +148,7 @@ namespace ScreenShotToolNative
 
         private void RefreshSettings()
         {
-            captureItem.Text = "Chụp màn hình (" + settings.CaptureHotkey + ")";
+            captureItem.ShortcutKeyDisplayString = settings.CaptureHotkey;
             if (editingHotkeys || configuredShortcut == settings.CaptureHotkey)
                 return;
             configuredShortcut = settings.CaptureHotkey;
@@ -193,7 +204,7 @@ namespace ScreenShotToolNative
             EditorForm editor = null;
             try
             {
-                editor = new EditorForm(image, settings) { Icon = icon };
+                editor = new EditorForm(image, settings);
                 editor.Show();
                 editor.Activate();
             }
@@ -204,7 +215,7 @@ namespace ScreenShotToolNative
                 else
                     editor.Dispose();
                 settings.Log(error.ToString());
-                MessageBox.Show("Không mở được trình chỉnh sửa.\n\n" + error.Message, "ScreenShotTool", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                DesktopMessage.Show(settings, "Không mở được trình chỉnh sửa", error.Message);
             }
         }
 
@@ -221,13 +232,13 @@ namespace ScreenShotToolNative
             catch (Exception error)
             {
                 settings.Log(error.ToString());
-                MessageBox.Show("Không đọc được file ảnh:\n" + path + "\n\n" + error.Message, "Không mở được ảnh", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                DesktopMessage.Show(settings, "Không mở được ảnh", path + "\n\n" + error.Message);
             }
         }
 
         private void ShowAbout()
         {
-            using (var dialog = new AboutDialog(settings) { Icon = icon, StartPosition = FormStartPosition.CenterScreen })
+            using (var dialog = new AboutDialog(settings) { StartPosition = FormStartPosition.CenterScreen })
                 dialog.ShowDialog();
         }
 
@@ -307,7 +318,6 @@ namespace ScreenShotToolNative
                 tray.Dispose();
                 menu.Dispose();
                 dispatcher.Dispose();
-                icon.Dispose();
             }
             base.Dispose(disposing);
         }
