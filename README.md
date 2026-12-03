@@ -4,7 +4,7 @@
 ![Release](https://img.shields.io/github/v/release/btanh258/ScreenShotTool)
 ![License](https://img.shields.io/github/license/btanh258/ScreenShotTool)
 
-ScreenShotTool là công cụ chụp màn hình cho Windows, viết bằng Python/Tkinter và Pillow. Ứng dụng chạy nền trong khay hệ thống, hỗ trợ phím tắt chụp nhanh, tự nhận diện cửa sổ/UI khi OpenCV khả dụng, sao chép ảnh vào clipboard và chỉnh sửa ảnh với annotation.
+ScreenShotTool là công cụ chụp và chú thích ảnh cho Windows. Bản native dùng C# và WinForms, chạy nền trong khay hệ thống, chụp nhanh qua phím tắt, tự nhận diện cửa sổ và vùng giao diện, rồi sao chép ảnh vào clipboard. Bản Python/Tkinter tiếp tục có mặt để phục vụ các bản cài hiện tại.
 
 - **Tự cập nhật** từ GitHub Releases: bấm một lần là tool tải bản mới, thay thế chính nó và khởi động lại — không cần tải lại thủ công.
 - **Hoàn tác 200 bước** không tốn bộ nhớ, vì các bước chỉ đổi annotation dùng chung một ảnh gốc.
@@ -13,7 +13,7 @@ ScreenShotTool là công cụ chụp màn hình cho Windows, viết bằng Pytho
 
 ![Editor với một chú thích chữ nhật đang vẽ](docs/screenshots/editor-annotated.png)
 
-*Editor: rail công cụ bên trái, inspector bên phải, canvas ở giữa với một hình chữ nhật đang được vẽ.*
+*Giao diện bản Python với thanh công cụ bên trái, bảng thuộc tính bên phải và canvas ở giữa.*
 
 | | |
 |---|---|
@@ -24,9 +24,9 @@ ScreenShotTool là công cụ chụp màn hình cho Windows, viết bằng Pytho
 
 ## Tải bản EXE
 
-Bản chạy độc lập nằm ở tab **[Releases](../../releases/latest)** của repository: file `ScreenShotTool-<phiên bản>.zip` chứa thư mục app (dạng onedir, nên dùng) hoặc file `ScreenShotTool.exe` 1 file. Bản mới nhất hiện là **v1.4.6**.
+Bản đề xuất cho cài mới là `ScreenShotTool-native.exe` trong **[Releases](../../releases/latest)**. Đây là một EXE cho Windows 10/11 x64 với .NET Framework 4.8 trở lên. Bộ mã hóa WebP nằm trong EXE. Bạn cũng có thể [tự build](#đóng-gói-exe) từ mã nguồn.
 
-Tải file EXE về máy Windows rồi chạy trực tiếp. Không cần cài Python hoặc các thư viện trong `requirements.txt`. Windows SmartScreen có thể hiển thị cảnh báo vì file chưa được ký số; đây là binary phát hành nội bộ từ repository này.
+Từ v1.5.0, `ScreenShotTool.exe` và `ScreenShotTool-<phiên bản>.zip` cũng chứa EXE native. Hai tên tệp này giúp trình cập nhật của bản Python tải đúng gói. Các EXE phát hành chạy trực tiếp. Windows SmartScreen có thể cảnh báo nếu EXE chưa được ký số.
 
 Bạn **không cần tự tải lại** khi có bản mới: menu khay → **Kiểm tra cập nhật** sẽ tự tải và thay thế file đang chạy — xem mục **Tự cập nhật** bên dưới.
 
@@ -34,17 +34,19 @@ Bạn **không cần tự tải lại** khi có bản mới: menu khay → **Ki�
 
 ## Cài đặt và chạy EXE
 
-1. Vào tab **Releases**, tải `ScreenShotTool.exe` từ bản phát hành mới nhất.
+1. Vào tab **Releases**, tải `ScreenShotTool-native.exe`.
 2. Đặt file vào một thư mục mà tài khoản người dùng có quyền ghi, ví dụ `Documents\ScreenShotTool`.
 3. Double-click file EXE để chạy. Ứng dụng sẽ thu nhỏ xuống system tray thay vì mở một cửa sổ chính.
 4. Nhấn `Alt+X` để bắt đầu chụp. Có thể mở menu bằng cách click phải vào biểu tượng ScreenShotTool trong system tray.
 5. Thoát ứng dụng từ menu tray khi không còn sử dụng.
 
-Ứng dụng lưu cấu hình trong `%APPDATA%\ScreenShotTool\`, không phải cạnh file EXE (xem mục **Cấu hình và log**). Nhờ vậy, **tự cập nhật** thay được file EXE mà không đụng tới cài đặt của bạn, và bạn có thể đặt EXE ở bất kỳ thư mục nào, kể cả thư mục chỉ đọc.
+Hai bản dùng chung cấu hình và lịch sử trong `%APPDATA%\ScreenShotTool\` nếu không có cấu hình portable. Khi chuyển bản, hãy thoát bản cũ từ khay hệ thống để `Alt+X` được đăng ký cho bản mới. Nếu đang dùng **Khởi động cùng Windows**, bật mục này trong khay của bản native để thay đường dẫn chạy lúc đăng nhập.
 
 ## Chạy từ mã nguồn
 
-Yêu cầu Windows, Python 3.11+ và các dependency trong `requirements.txt`:
+Với bản native, [build EXE](#đóng-gói-exe) rồi chạy `dist\native\ScreenShotTool-native.exe`.
+
+Để chạy bản Python từ mã nguồn, dùng Windows, Python 3.11+ và thư viện trong `requirements.txt`.
 
 ```powershell
 py -m pip install -r requirements.txt
@@ -62,8 +64,8 @@ Biểu tượng `icon_ScreenShotTool.ico` phải nằm cạnh mã nguồn. Một
 - Click vào một cửa sổ hoặc vùng UI được nhận diện để chụp nhanh vùng đó.
 - Di chuyển chuột để xem kính lúp và đường căn chỉnh.
 - `Esc`: hủy lần chụp hiện tại.
-- `Enter`: chụp toàn bộ màn hình đang trỏ tới, không cần kéo chuột.
-- `Space`: chụp cửa sổ đang nằm dưới con trỏ.
+- `Enter`: chụp toàn bộ desktop ảo, kể cả khi có nhiều màn hình.
+- `Space`: chụp cửa sổ dưới con trỏ. Khi con trỏ ở vùng nền, phím này chụp toàn bộ desktop ảo.
 - Ảnh sau khi chụp được sao chép vào clipboard nếu clipboard khả dụng. Toast kết quả cho phép mở ảnh trong editor hoặc **ghim** ảnh lên màn hình.
 
 #### Chụp có hẹn giờ
@@ -99,17 +101,28 @@ Tính năng này cứu bạn khi lỡ tay chụp đè hoặc đóng editor trư�
 | Giới thiệu (v…) | Bảng phím tắt và phiên bản |
 | Thoát | Thoát hoàn toàn |
 
+Nếu mục khởi động đã bị tắt trong Windows, menu khay sẽ hiển thị trạng thái này. Bật ScreenShotTool trong **Cài đặt → Ứng dụng → Khởi động** để Windows chạy ứng dụng khi bạn đăng nhập. Nếu đổi tên hoặc di chuyển EXE, chọn lại **Khởi động cùng Windows** từ bản đang chạy để cập nhật đường dẫn.
+
 **Nếu phím tắt bị ứng dụng khác chiếm:** ScreenShotTool sẽ **thông báo một lần** qua khay hệ thống và ghi vào log, thay vì im lặng để phím không hoạt động. Bạn vẫn chụp được bằng menu khay, hoặc đổi phím trong **Giới thiệu → Gán phím tắt**.
 
 ### Tự cập nhật
 
 Menu khay → **Kiểm tra cập nhật**. Tính năng gọi API công khai của GitHub nên chỉ hoạt động khi kho mã nguồn **công khai**; với kho riêng tư, GitHub trả 404 và ứng dụng báo đúng là "không tìm thấy bản phát hành công khai" — không phải lỗi mạng.
 
-Khi có bản mới, tool hỏi rồi **tự tải và thay thế bản cũ**:
+Khi có bản mới, tool hỏi rồi tự tải, thay thế bản cũ và khởi động lại.
 
-Bản dạng thư mục tải gói ZIP và chuẩn bị tệp trên cùng ổ đĩa với bản cài. Sau khi ứng dụng thoát, trình cập nhật thay tệp EXE và thư mục `_internal`. Nếu một bước thay thế thất bại, trình cập nhật khôi phục các thành phần cũ. Bản sao lưu được dọn sau khi bản mới đã mở khay hệ thống và xử lý sự kiện giao diện. Các tệp cá nhân cạnh EXE được giữ nguyên.
+Bản native tìm đúng asset `ScreenShotTool-native.exe`. Trình cập nhật kiểm tra tệp tải về và chỉ dọn bản sao lưu sau khi bản mới đã hiện khay hệ thống và xử lý sự kiện. Nếu bản mới không khởi động thành công, trình cập nhật khôi phục bản trước đó. Cần có quyền ghi trong thư mục chứa EXE để cài từ khay.
 
-Bản EXE một tệp tiếp tục nhận bản cập nhật dạng EXE. Khi đã dùng phiên bản mới nhất, bạn có thể chọn chuyển sang bản dạng thư mục. Khi chạy từ mã nguồn, ứng dụng mở trang Release để tải thủ công.
+Từ bản Python **v1.4.6**, chọn **Kiểm tra cập nhật** trong khay hệ thống rồi xác nhận cài đặt. Cả hai dạng cài giữ nguyên đường dẫn EXE.
+
+- Bản EXE một tệp tải `ScreenShotTool.exe` và thay tại chỗ. Nếu thao tác thay tệp thất bại, trình cập nhật khởi động lại bản cũ. Sau khi thay tệp thành công, trình cập nhật cũ không có bản sao để khôi phục nếu EXE mới không mở được.
+- Bản cài dạng thư mục tải ZIP, thay EXE và `_internal`, đồng thời giữ các tệp cạnh EXE. Trình cập nhật giữ bản cũ đến khi bản mới xác nhận khay hệ thống đã sẵn sàng. Nếu bản mới thoát trước khi xác nhận, trình cập nhật khôi phục bản cũ.
+
+Nếu bản Python lưu cấu hình portable và lịch sử ảnh trong `_internal`, bản native chép các tệp đó ra cạnh EXE trước khi xác nhận cập nhật. Nếu dữ liệu trùng tên có nội dung khác hoặc chỉ tìm thấy lịch sử trong `_internal`, bản native lưu dữ liệu cũ vào thư mục `ScreenShotTool-legacy-data-…` cạnh EXE. Nếu bản Python dùng lịch sử trong `%APPDATA%\ScreenShotTool\history` và bản native đang dùng cấu hình cạnh EXE, có thể mở ảnh từ thư mục lịch sử cũ bằng **Mở ảnh…**.
+
+Trình cập nhật dạng thư mục của v1.4.2–v1.4.3 đổi tên toàn bộ thư mục cài cũ thành `<thư mục cài>.old`. Nếu từng đặt dữ liệu portable hoặc tệp cá nhân trong đó, có thể tìm lại chúng trong thư mục `.old` cùng cấp.
+
+Nếu dùng bản Python cũ hoặc đang chạy từ mã nguồn, có thể chuyển thủ công. Thoát bản đang chạy, tải `ScreenShotTool-native.exe` rồi mở bản mới. Với bản portable, đặt EXE mới cùng thư mục với `ScreenShotTool_config.json` và thư mục `history` nếu có. Nếu lần khởi động trước đây dùng đường dẫn EXE cũ, bật lại **Khởi động cùng Windows** trong khay của bản mới.
 
 ### Chỉnh sửa ảnh
 
@@ -122,6 +135,8 @@ Editor hỗ trợ các công cụ:
 - **Chữ nhật**, **Oval**, **Mũi tên**: thêm hình chú thích; giữ `Shift` khi vẽ oval để tạo hình tròn.
 - **Văn bản**: click vào ảnh để nhập chữ; double-click văn bản trong chế độ Chọn để sửa.
 - **Làm mờ**: kéo vùng cần làm mờ.
+
+Trong bản native, khi trỏ lên ảnh với công cụ **Chữ nhật**, **Oval** hoặc **Mũi tên**, vòng quanh con trỏ cho thấy độ dày nét đang chọn. Công cụ **Văn bản** hiển thị khung ở vị trí sẽ đặt chữ. Khi nhập, khung điều chỉnh theo nội dung. Mục **Màu sắc** hiển thị một ô mẫu cập nhật theo màu đang chọn.
 
 Các thao tác khác trên toolbar gồm đổi màu, đổi độ dày nét, bật nền chữ, zoom, lật ngang/dọc và xoay trái/phải 90 độ.
 
@@ -165,7 +180,7 @@ Khi mở ảnh, editor tự thu phóng **vừa khung** (không bao giờ phóng 
 
 ## Giao diện
 
-Giao diện được cải tổ theo một hệ thống thiết kế riêng, không dùng widget mặc định của Tkinter:
+Bản native dùng WinForms cho editor, hộp thoại và menu khay. Bản Python dùng bộ thành phần Tkinter tùy chỉnh trong các tệp sau.
 
 | File | Nội dung |
 |---|---|
@@ -187,7 +202,20 @@ Bảng màu sáng đã được kiểm tra độ tương phản WCAG AA (chữ c
 
 ## Đóng gói EXE
 
-Dùng cùng cấu hình với GitHub Actions để tạo cả hai bản Windows. Gói giữ OpenCV để nhận diện vùng ảnh và bỏ DLL video FFmpeg.
+### Bản native
+
+Cần Windows x64 với .NET Framework 4.8+, một .NET SDK có Roslyn, và Visual Studio Build Tools với workload **Desktop development with C++**. Lần build đầu tải và kiểm tra SHA-256 của gói libwebp chính thức.
+
+```powershell
+.\native\Build.ps1
+.\dist\native\ScreenShotTool-native.exe
+```
+
+EXE chứa codec và thông báo giấy phép libwebp. Thông báo cũng được xuất thành `dist/native/ScreenShotTool-native-LICENSE.txt`. Có thể truyền `-Version 1.5.0` để đặt phiên bản.
+
+### Bản Python
+
+Cấu hình PyInstaller tạo hai gói Windows. Gói chứa OpenCV để nhận diện vùng ảnh và bỏ DLL video FFmpeg.
 
 ```powershell
 py -3.11 -m pip install -r requirements.txt "pyinstaller>=6.9,<7"
@@ -198,22 +226,16 @@ Bản dạng thư mục nằm trong `dist/ScreenShotTool/`. Bản một tệp n�
 
 ### Phát hành
 
-Có hai cách, cả hai đều **chạy toàn bộ test trước** rồi mới build (`needs: unit-tests` trong `.github/workflows/release.yml`):
+Đẩy tag phiên bản để chạy `.github/workflows/release.yml`, hoặc chạy lại workflow từ tab **Actions** với một tag đã có. Workflow kiểm thử đúng commit của tag, build và ký EXE nếu có chứng thư, tạo các gói cập nhật và kiểm tra SHA-256 của tệp đã tải lên trước khi công bố bản phát hành.
 
-1. **Tự động:** đẩy một tag, CI build và đính kèm exe vào Release.
+Để tạo bộ tệp phát hành trong máy, build đúng phiên bản rồi chạy lệnh sau.
 
-   ```powershell
-   git tag -a v1.4.0 -m "ScreenShotTool v1.4.0"   # thay bằng phiên bản mới
-   git push origin v1.4.0
-   ```
+```powershell
+.\native\Build.ps1 -Version 1.5.0
+.\native\PackageRelease.ps1 -Tag v1.5.0
+```
 
-   Workflow sẽ chạy test, build, tạo Release và đính kèm `SHA256SUMS.txt` cạnh file EXE.
-
-2. **Thủ công từ máy:** build rồi tự tạo Release (test không được tự chạy ở đây — phải tự đảm bảo đã chạy `unittest` và `ruff` trước).
-
-   ```powershell
-   gh release create v1.4.0 dist\ScreenShotTool.exe --title "v1.4.0" --notes-file notes.md
-   ```
+Các tệp nằm trong `dist/release/v1.5.0/`. EXE chính, EXE tương thích và EXE trong ZIP có cùng nội dung. `SHA256SUMS.txt` chứa mã kiểm tra của từng tệp phát hành.
 
 ## Kiểm thử
 
@@ -244,6 +266,10 @@ python -m coverage report --skip-covered --omit="tests/*,_*.py"
 
 Ngoài ra `tests/visual_check.py` là script (không phải unittest) chụp ảnh giao diện ở nhiều kích thước cửa sổ để kiểm tra bằng mắt.
 
+Bản native có bài kiểm tra cài đặt, chụp và chỉnh sửa qua `.\native\Build.ps1 -AppSmoke -CaptureSmoke -EditorSmoke`. Để kiểm tra khởi động, cập nhật và khôi phục trong thư mục tạm, chạy `python tests/verify_native.py dist/native/ScreenShotTool-native.exe` trên Windows có `pywin32`. Truyền thêm `--legacy đường-dẫn-đến-EXE-Python` để đo thời gian tới khay, bộ nhớ và CPU khi chạy nền của hai bản.
+
+`-CaptureSmoke` mô phỏng hai bố cục màn hình đặt lệch nhau với tỉ lệ 100% và 150%, 125% và 175%. Bài kiểm tra dùng cửa sổ Win32 thật để đối chiếu gốc tọa độ âm, kích thước lớp phủ khi nhận thông báo đổi DPI và từng pixel khi kéo qua ranh giới màn hình. Bài kiểm tra cũng xác nhận kết quả của Enter, Space và Esc trong hai bố cục.
+
 Báo cáo kiểm định độc lập (đợt cải tổ giao diện, tài liệu lịch sử): [`docs/REDESIGN_VERIFICATION.md`](docs/REDESIGN_VERIFICATION.md).
 
 ## Lịch sử phiên bản
@@ -268,7 +294,7 @@ Xem [`CHANGELOG.md`](CHANGELOG.md) để có danh sách đầy đủ — mỗi b
 
 ## Phụ thuộc và giới hạn
 
-- OpenCV/NumPy cung cấp khả năng tự nhận diện các vùng UI; nếu thiếu, chụp kéo vùng vẫn hoạt động.
+- Bản native nhận diện cửa sổ qua API Windows và nhận diện thêm các vùng giao diện qua xử lý ảnh. Bản Python thực hiện phần nhận diện vùng giao diện bằng OpenCV và NumPy.
 
   Phần **số học** của snapping đa màn hình (trục toạ độ âm khi màn hình phụ nằm bên trái/trên) đã được test trong `tests/test_multi_monitor.py`. Phần **chưa ai kiểm chứng trên phần cứng thật**: hai màn hình ở tỉ lệ DPI khác nhau (ví dụ laptop 150% + màn ngoài 100%). Nếu bạn gặp lỗi lệch vùng chọn ở cấu hình đó, hãy báo kèm thông tin DPI. Clipboard bị khoá bởi ứng dụng khác, UAC và cửa sổ DRM cũng chưa được kiểm thử thủ công.
 - EXE chưa được ký số, vì vậy Windows SmartScreen có thể cảnh báo. Xem mục **Chữ ký số** bên dưới để biết cách xử lý và cách bật ký tự động.
@@ -281,7 +307,7 @@ Xem [`CHANGELOG.md`](CHANGELOG.md) để có danh sách đầy đủ — mỗi b
 | `%APPDATA%\ScreenShotTool\ScreenShotTool_config.json` | Cấu hình (màu, độ dày, phím tắt, giao diện sáng/tối) |
 | `%APPDATA%\ScreenShotTool\ScreenShotTool.log` | Log, tự cắt vòng ở ~1 MB |
 | `%APPDATA%\ScreenShotTool\history\` | 20 ảnh chụp gần nhất (tự tạo khi chụp lần đầu) |
-| `%TEMP%\ScreenShotTool-<phiên bản>.exe` | Bản mới đang chờ thay thế (chỉ tồn tại trong lúc cập nhật) |
+| `.sst-native-update-…` cạnh EXE native | Tệp tạm phục vụ thay thế EXE và khôi phục khi cập nhật |
 
 File cấu hình đọc được cả khi có BOM UTF-8 (Notepad và PowerShell đều ghi BOM), nên sửa tay bằng Notepad không làm mất cài đặt.
 
@@ -293,7 +319,7 @@ Ghi cấu hình là **nguyên tử**: ghi file tạm rồi đổi tên, nên m�
 
 ## Giấy phép
 
-[MIT](LICENSE).
+[MIT](LICENSE). [Thông báo giấy phép libwebp](native/EditorWebPLicense.txt).
 
 ## Đóng góp
 

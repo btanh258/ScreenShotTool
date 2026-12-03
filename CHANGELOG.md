@@ -7,6 +7,14 @@ phiên bản theo [Semantic Versioning](https://semver.org/lang/vi/).
 
 _(chưa có thay đổi)_
 
+## [1.5.0] — 2026-12-03
+
+- Bản native cho Windows 10/11 x64 với .NET Framework 4.8 trở lên. Cài mới bằng `ScreenShotTool-native.exe`. Một EXE chứa cả codec WebP.
+- Bản Python v1.4.6 có thể chuyển sang bản native từ menu khay **Kiểm tra cập nhật**, ở cả dạng EXE một tệp và dạng thư mục. Bản mới tiếp tục dùng cấu hình, phím tắt và lịch sử ảnh của bản cài v1.4.6.
+- Khi đi từ bản cũ hơn hoặc mã nguồn Python, thoát ứng dụng cũ và chạy bản native đã tải. Để tiếp tục dùng cấu hình portable, đặt EXE mới cạnh `ScreenShotTool_config.json`.
+- Thêm vòng xem trước độ dày nét trên chữ nhật, oval và mũi tên, khung văn bản khi trỏ hoặc nhập chữ, và ô mẫu màu đang chọn trong editor.
+- `Esc` hủy vùng chụp ngay cả khi lớp phủ chưa lấy được tiêu điểm. Lớp phủ chụp dùng toàn bộ tọa độ vật lý của desktop ảo.
+
 ## [1.4.6] — 2026-11-30
 
 - Bản này tăng số phiên bản để kiểm tra luồng tự cập nhật từ v1.4.5 trên Windows. Các tính năng giống v1.4.5.
@@ -169,7 +177,8 @@ _(chưa có thay đổi)_
 - Bản phát hành đầu tiên: chụp màn hình bằng `Alt+X`, nhận diện cửa sổ/vùng UI, sao
   chép clipboard, editor có annotation, tray icon, khởi động cùng Windows.
 
-[Chưa phát hành]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.6...HEAD
+[Chưa phát hành]: https://github.com/btanh258/ScreenShotTool/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.6...v1.5.0
 [1.4.6]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.5...v1.4.6
 [1.4.5]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.4...v1.4.5
 [1.4.4]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.3...v1.4.4
