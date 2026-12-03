@@ -134,7 +134,7 @@ namespace ScreenShotToolNative
             var settings = new AppSettings { Theme = "light", DrawColor = Color.Red, DrawWidth = 4 };
             using (var editor = new EditorForm(Blank(226, 178), settings)
             {
-                ClientSize = new Size(880, 655), Opacity = 0, ShowInTaskbar = false
+                WindowState = FormWindowState.Normal, ClientSize = new Size(880, 655), Opacity = 0, ShowInTaskbar = false
             })
             {
                 editor.Show();
@@ -295,7 +295,7 @@ namespace ScreenShotToolNative
             var settings = new AppSettings { Theme = "light", DrawColor = Color.Firebrick, DrawWidth = 8 };
             using (var editor = new EditorForm(Blank(300, 220), settings)
             {
-                ClientSize = new Size(1240, 680), Opacity = 0, ShowInTaskbar = false
+                WindowState = FormWindowState.Normal, ClientSize = new Size(1240, 680), Opacity = 0, ShowInTaskbar = false
             })
             {
                 editor.Show();
@@ -566,7 +566,7 @@ namespace ScreenShotToolNative
 
             using (var editor = new EditorForm(image, settings)
             {
-                ClientSize = new Size(1320, 755), Opacity = 0, ShowInTaskbar = false
+                WindowState = FormWindowState.Normal, ClientSize = new Size(1320, 755), Opacity = 0, ShowInTaskbar = false
             })
             {
                 editor.Show();

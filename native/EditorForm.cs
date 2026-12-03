@@ -103,6 +103,7 @@ namespace ScreenShotToolNative
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1180, 740);
             MinimumSize = new Size(760, 520);
+            WindowState = FormWindowState.Maximized;
             KeyPreview = true;
             workspace.Name = "Workspace";
             inspector.Name = "Inspector";

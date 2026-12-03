@@ -213,7 +213,7 @@ Cần Windows x64 với .NET Framework 4.8+, một .NET SDK có Roslyn, và Visu
 .\dist\native\ScreenShotTool-native.exe
 ```
 
-EXE chứa codec và thông báo giấy phép libwebp. Thông báo cũng được xuất thành `dist/native/ScreenShotTool-native-LICENSE.txt`. Có thể truyền `-Version 1.5.2` để đặt phiên bản.
+EXE chứa codec và thông báo giấy phép libwebp. Thông báo cũng được xuất thành `dist/native/ScreenShotTool-native-LICENSE.txt`. Có thể truyền `-Version 1.5.3` để đặt phiên bản.
 
 ### Bản Python
 
@@ -235,11 +235,11 @@ Bật `validate_only` khi chạy workflow từ tab **Actions** để kiểm tra 
 Để tạo bộ tệp phát hành trong máy, build đúng phiên bản rồi chạy lệnh sau.
 
 ```powershell
-.\native\Build.ps1 -Version 1.5.2
-.\native\PackageRelease.ps1 -Tag v1.5.2
+.\native\Build.ps1 -Version 1.5.3
+.\native\PackageRelease.ps1 -Tag v1.5.3
 ```
 
-Các tệp nằm trong `dist/release/v1.5.2/`. EXE chính, EXE tương thích và EXE trong ZIP có cùng nội dung. `SHA256SUMS.txt` chứa mã kiểm tra của từng tệp phát hành.
+Các tệp nằm trong `dist/release/v1.5.3/`. EXE chính, EXE tương thích và EXE trong ZIP có cùng nội dung. `SHA256SUMS.txt` chứa mã kiểm tra của từng tệp phát hành.
 
 ## Kiểm thử
 

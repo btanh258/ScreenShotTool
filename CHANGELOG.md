@@ -7,6 +7,11 @@ phiên bản theo [Semantic Versioning](https://semver.org/lang/vi/).
 
 _(chưa có thay đổi)_
 
+## [1.5.3] — 2026-12-03
+
+- Editor mở ở trạng thái phóng to khi mở ảnh từ thông báo chụp, lịch sử hoặc tệp ảnh.
+- Từ bản native **v1.5.2**, chọn **Kiểm tra cập nhật** trong khay hệ thống để cài bản mới.
+
 ## [1.5.2] — 2026-12-03
 
 - Từ bản native **v1.5.1**, chọn **Kiểm tra cập nhật** trong khay hệ thống, xác nhận rồi đợi ứng dụng tự khởi động lại.
@@ -185,7 +190,8 @@ _(chưa có thay đổi)_
 - Bản phát hành đầu tiên: chụp màn hình bằng `Alt+X`, nhận diện cửa sổ/vùng UI, sao
   chép clipboard, editor có annotation, tray icon, khởi động cùng Windows.
 
-[Chưa phát hành]: https://github.com/btanh258/ScreenShotTool/compare/v1.5.2...HEAD
+[Chưa phát hành]: https://github.com/btanh258/ScreenShotTool/compare/v1.5.3...HEAD
+[1.5.3]: https://github.com/btanh258/ScreenShotTool/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/btanh258/ScreenShotTool/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.6...v1.5.1
 [1.4.6]: https://github.com/btanh258/ScreenShotTool/compare/v1.4.5...v1.4.6

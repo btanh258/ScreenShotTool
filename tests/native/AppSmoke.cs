@@ -91,7 +91,33 @@ namespace ScreenShotToolNative
                 ((ToolStripMenuItem)historyMenu.DropDownItems[9]).PerformClick();
                 Require(history.Entries().Length == 0, "Clearing history from the tray.");
                 menu.Close();
+                VerifyMaximizedEditor(tray, settings, folder, png);
             }
+        }
+
+        private static void VerifyMaximizedEditor(TrayContext tray, AppSettings settings, string folder, byte[] png)
+        {
+            void CheckWindow(string source)
+            {
+                Application.DoEvents();
+                using (var editor = Application.OpenForms.OfType<EditorForm>().Single())
+                    Require(editor.WindowState == FormWindowState.Maximized, source + " did not open a maximized editor.");
+            }
+
+            string path = Path.Combine(folder, "sample.png");
+            File.WriteAllBytes(path, png);
+            tray.OpenImage(path);
+            CheckWindow("Opening a file");
+
+            var openEditor = (Action<Bitmap>)typeof(TrayContext)
+                .GetMethod("OpenEditor", BindingFlags.Instance | BindingFlags.NonPublic)
+                .CreateDelegate(typeof(Action<Bitmap>), tray);
+            using (var toast = new CaptureToast(new Bitmap(24, 12), settings.DarkTheme, true, png.Length, openEditor))
+            {
+                toast.Present();
+                toast.AcceptButton.PerformClick();
+            }
+            CheckWindow("Opening a capture from the toast");
         }
 
         private static void VerifyColorPicker()
