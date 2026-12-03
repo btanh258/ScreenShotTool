@@ -2,9 +2,8 @@
 
 > **Trạng thái (2026-11-01):** tài liệu lịch sử, giữ nguyên nội dung gốc để tra cứu.
 > Báo cáo này là cổng kiểm định cho **đợt cải tổ giao diện** trên baseline `c3c340c`.
-> Mọi phát hiện B1–B3 và ghi chú N1 đều đã đóng. Bộ test lúc đó là 169; hiện tại là
-> **329 test** — xem bảng trong README. Tài liệu này **không** mô tả các tính năng
-> thêm sau đó (tự cập nhật, chấm tròn cho bút, sửa sàn hoàn tác).
+> Mọi phát hiện B1–B3 và ghi chú N1 đều đã đóng. Bộ kiểm thử của đợt này có 169 bài.
+> Quy trình kiểm thử đang dùng nằm trong [README](../README.md#kiểm-thử).
 
 Independent quality gate for the ScreenShotTool UI redesign.
 Owner: **verifier**. I do not design and I do not fix product code — I test it and

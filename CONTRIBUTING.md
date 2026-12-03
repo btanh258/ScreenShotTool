@@ -16,40 +16,45 @@ Nếu lỗi liên quan hình ảnh (chú thích lệch, cắt sai vùng), đính
 ## Gửi thay đổi
 
 1. Fork, tạo nhánh từ `main`.
-2. Chạy kiểm tra trước khi gửi:
+2. Chạy kiểm tra tương ứng với phần mã bạn sửa.
+
+   **Bản native** dùng [bộ công cụ build trên Windows](README.md#bản-native).
+
+   ```powershell
+   .\native\Build.ps1 -AppSmoke -CaptureSmoke -EditorSmoke
+   ```
+
+   **Bản Python** dùng Python 3.11 và các thư viện của dự án.
 
    ```powershell
    python -m pip install -r requirements.txt ruff
-   python -m ruff check .
+   python -m ruff check . ScreenShotTool.pyw
    python -m unittest discover -s tests -v
    ```
 
-3. Mở pull request vào `main`. Mô tả **vì sao** thay đổi cần thiết, không chỉ **cái gì** đã đổi.
+3. Mở pull request vào `main`. Nêu lý do thay đổi và các bài kiểm tra đã chạy.
 
-CI chạy ruff và toàn bộ test trên `windows-latest`. PR chỉ được merge khi CI xanh.
+Workflow pull request chạy Ruff và bộ kiểm thử Python trên `windows-latest`. Workflow phát hành chạy thêm kiểm thử native, tự cập nhật và nâng cấp từ v1.4.6.
 
 ## Quy ước mã nguồn
 
-- **Logic vẽ, transform, render không được thay đổi** khi chỉ làm giao diện. Toàn bộ `tests/test_transform.py` là hợp đồng cho phần này và phải giữ nguyên, không sửa test để code chạy qua.
-- Thay đổi giao diện thì thêm hoặc sửa test trong `tests/test_ui_smoke.py` / `test_ui_parity.py`.
+- Khi chỉ sửa giao diện, giữ nguyên hành vi vẽ, biến đổi và xuất ảnh.
+- Với bản native, xem các bài kiểm tra trong `tests/EditorSmoke.cs` và `tests/native/`. Với giao diện Python, xem `tests/test_ui_smoke.py` và `tests/test_ui_parity.py`.
 - Comment viết bằng tiếng Anh, chuỗi hiển thị cho người dùng bằng tiếng Việt.
 - Không dùng `except:` trần — bắt đúng exception cụ thể. `ruff check` sẽ báo nếu quên.
-- Ghi file cấu hình phải nguyên tử (xem `save_config`): ghi file tạm rồi `os.replace`, không ghi đè trực tiếp.
-- Line-ending: mã nguồn dùng LF (`git` chuẩn hoá khi commit). Riêng `tests/test_ui_smoke.py` khi sửa bằng công cụ trên Windows có thể ra CRLF ở working copy — cứ để git tự chuẩn hoá, đừng commit CRLF.
+- Ghi cấu hình qua tệp tạm rồi thay thế tệp cũ. Xem `AppSettings.Save` trong bản native và `save_config` trong bản Python.
+- Để Git chuẩn hóa dòng theo `.gitattributes`.
 
 ## Cấu trúc
 
-| File | Nội dung |
+| Mã nguồn | Nội dung |
 |---|---|
-| `ScreenShotTool.pyw` | Điểm vào, tray, editor shell (`ImageEditor`), cấu hình, clipboard |
-| `ui_capture.py` | Luồng chụp màn hình, chọn vùng, snapping cửa sổ, toast kết quả |
-| `ui_dialogs.py` | Dialog thông tin, phím tắt, cài đặt |
-| `ui_theme.py` | Token thiết kế (màu, khoảng cách, font), hai bảng màu sáng/tối |
-| `ui_widgets.py` | Widget vẽ bằng Canvas (Tk gốc không bo góc được) |
-| `ui_extras.py` | Cửa sổ ghim ảnh nổi, ảnh gần đây |
-| `ui_editor_io.py` | Mở/lưu/xuất ảnh của editor (mixin) |
-| `ui_updates.py` | Kiểm tra, tải và thay thế bản mới qua GitHub Releases |
-| `hotkey_settings.py` | Dialog cấu hình phím tắt |
+| [`native/Program.cs`](native/Program.cs) và [`AppSettings.cs`](native/AppSettings.cs) | Điểm vào, khay hệ thống, lịch sử và cấu hình |
+| [`native/CaptureService.cs`](native/CaptureService.cs) và các tệp `Capture*.cs` | Chụp ảnh, lớp phủ, clipboard, thông báo kết quả và ghim |
+| [`native/EditorForm.cs`](native/EditorForm.cs) và các tệp `Editor*.cs` | Cửa sổ editor, thao tác trên ảnh, chú thích và xuất tệp |
+| [`native/DesktopStyle.cs`](native/DesktopStyle.cs), [`DesktopFields.cs`](native/DesktopFields.cs) và [`DesktopIcons.cs`](native/DesktopIcons.cs) | Bảng màu, điều khiển và bộ icon native |
+| [`native/NativeUpdater.cs`](native/NativeUpdater.cs) và [`LegacyUpdateMigration.cs`](native/LegacyUpdateMigration.cs) | Cập nhật bản native và chuyển dữ liệu từ bản Python |
+| [`ScreenShotTool.pyw`](ScreenShotTool.pyw) và các tệp `ui_*.py` | Ứng dụng Python và trình cập nhật của bản cũ |
 
 ## Giấy phép
 

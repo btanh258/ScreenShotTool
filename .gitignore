@@ -22,9 +22,7 @@ dist/
 *.spec
 !ScreenShotTool.spec
 
-# The release binary is published as a GitHub Release asset, not tracked in
-# git: a 72 MB blob in history bloats every clone. Build it with the command
-# in README.md and attach it to the release.
+# Locally staged GitHub Release assets.
 release/
 
 # Local IDE and OS files

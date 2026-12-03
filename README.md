@@ -9,20 +9,13 @@ ScreenShotTool là công cụ chụp và chú thích ảnh cho Windows. Bản na
 Giao diện bản native dùng tông nâu cam ở cả chế độ sáng và tối. Menu khay, lớp phủ chụp, editor và các hộp thoại của ứng dụng dùng cùng bảng màu. Cửa sổ chọn và lưu tệp sử dụng giao diện chuẩn của Windows.
 
 - **Tự cập nhật** từ GitHub Releases: bấm một lần là tool tải bản mới, thay thế chính nó và khởi động lại — không cần tải lại thủ công.
-- **Hoàn tác 200 bước** không tốn bộ nhớ, vì các bước chỉ đổi annotation dùng chung một ảnh gốc.
+- **Hoàn tác tối đa 200 bước.** Các chỉnh sửa chú thích dùng chung ảnh nền để tiết kiệm bộ nhớ.
 - **Giao diện sáng/tối** chuyển ngay trong editor, giữ nguyên ảnh và lịch sử.
 - Toàn bộ xử lý diễn ra trên máy: không có telemetry, không gọi mạng trừ khi bạn bấm **Kiểm tra cập nhật**.
 
-![Editor với một chú thích chữ nhật đang vẽ](docs/screenshots/editor-annotated.png)
+![Editor native ở chế độ tối với công cụ bên trái và bảng thuộc tính bên phải](docs/screenshots/native-editor.png)
 
-*Giao diện bản Python với thanh công cụ bên trái, bảng thuộc tính bên phải và canvas ở giữa.*
-
-| | |
-|---|---|
-| ![Cửa sổ hẹp — inspector nổi thành drawer](docs/screenshots/editor-narrow.png) | ![Dialog thông tin và phím tắt](docs/screenshots/info-dialog.png) |
-| *Cửa sổ hẹp: inspector nổi thành drawer, có nút đóng* | *Dialog thông tin: phím tắt dạng nhóm* |
-| ![Dialog gán phím tắt](docs/screenshots/hotkey-dialog.png) | ![Editor khi chưa có chú thích](docs/screenshots/editor.png) |
-| *Dialog gán phím tắt: tổ hợp phím được kiểm tra trùng ngay khi bấm* | *Editor trống, sẵn sàng chú thích* |
+[Xem editor ở cửa sổ hẹp](docs/screenshots/native-editor-narrow.png)
 
 ## Tải bản EXE
 
@@ -38,7 +31,7 @@ Bạn **không cần tự tải lại** khi có bản mới: menu khay → **Ki�
 
 1. Vào tab **Releases**, tải `ScreenShotTool-native.exe`.
 2. Đặt file vào một thư mục mà tài khoản người dùng có quyền ghi, ví dụ `Documents\ScreenShotTool`.
-3. Double-click file EXE để chạy. Ứng dụng sẽ thu nhỏ xuống system tray thay vì mở một cửa sổ chính.
+3. Bấm đúp vào EXE. Ứng dụng chạy trong khay hệ thống.
 4. Nhấn `Alt+X` để bắt đầu chụp. Có thể mở menu bằng cách click phải vào biểu tượng ScreenShotTool trong system tray.
 5. Thoát ứng dụng từ menu tray khi không còn sử dụng.
 
@@ -178,29 +171,15 @@ Hai bảo đảm quan trọng:
 - Mở lại ảnh có sẵn bằng **Ctrl+O** hoặc menu khay → **Mở ảnh…**.
 - Sau khi lật/xoay, annotation được cập nhật theo ảnh và vẫn có thể chọn/di chuyển. Text có thể được rasterize thành bitmap sau một số phép biến đổi.
 
-Khi mở ảnh, editor tự thu phóng **vừa khung** (không bao giờ phóng to ảnh nhỏ hơn khung). Nút `⤢` hoặc `Ctrl+0` để vừa lại khung bất cứ lúc nào.
+Editor mở ở trạng thái **phóng to** và tự đưa ảnh về chế độ **Vừa khung**. Ảnh nhỏ giữ nguyên tỉ lệ tối đa 1:1 khi vừa khung. Bấm **Vừa khung** trong mục **Thu phóng** hoặc dùng `Ctrl+0` để áp dụng lại.
 
 ## Giao diện
 
-Bản native dùng WinForms cho editor, hộp thoại và menu khay. Bản Python dùng bộ thành phần Tkinter tùy chỉnh trong các tệp sau.
+Thanh công cụ nằm bên trái, ảnh ở giữa và bảng **Thuộc tính** nằm bên phải. Ở cửa sổ hẹp, mở bảng từ nút **Thuộc tính** trên thanh trên cùng. Có thể cuộn bảng để tới các nút phía dưới và đóng bằng nút **×** hoặc phím `Esc`.
 
-| File | Nội dung |
-|---|---|
-| `ui_theme.py` | Token thiết kế (màu, khoảng cách, bo góc, font, glyph), engine style cho ttk, và hai bảng màu tối/sáng |
-| `ui_widgets.py` | Bộ component tự vẽ trên Canvas: nút, segmented control, slider, switch, color swatch, status bar... để có bo tròn và trạng thái hover/pressed/disabled |
-| `ui_capture.py` | Lớp phủ chụp màn hình và toast kết quả |
-| `ui_dialogs.py` | Dialog thông tin, phím tắt và hướng dẫn |
-| `ui_extras.py` | Lịch sử ảnh gần đây và cửa sổ ghim ảnh nổi |
-| `ui_editor_io.py` | Mở/lưu/xuất ảnh của editor (mixin tách riêng) |
-| `ui_updates.py` | Kiểm tra, tải và thay thế bản mới |
+Giao diện mặc định theo chế độ ứng dụng của Windows. Dùng nút hình mặt trăng hoặc mặt trời trong editor để đổi giao diện ngay. Bản native lưu lựa chọn và áp dụng cho các cửa sổ editor đang mở.
 
-Editor dùng bố cục ba vùng: header (thao tác chính), rail dọc bên trái (10 công cụ, có tooltip kèm phím tắt), inspector bên phải (Lịch sử / Nét vẽ / Màu sắc / Văn bản / Thu phóng / Biến đổi), canvas ở giữa và thanh trạng thái ở dưới.
-
-**Responsive:** ở cửa sổ hẹp (dưới 1180px) bảng thuộc tính chuyển thành drawer nổi bên phải thay vì bị ẩn, nên mọi điều khiển vẫn truy cập được ở mọi kích thước cửa sổ (tối thiểu 760×520). Đóng drawer bằng nút ×, phím `Esc`, hoặc click vào canvas; mở lại bằng nút bánh răng trên header.
-
-**Sáng / tối:** mặc định bám theo thiết lập *Chế độ ứng dụng* của Windows. Trong editor, bấm nút **◑** ở góc phải header để đổi ngay — cửa sổ đang mở được dựng lại với bảng màu mới, ảnh, annotation, lịch sử hoàn tác và mức thu phóng đều giữ nguyên. Lựa chọn được lưu lại cho các lần mở sau, và mọi cửa sổ editor đang mở khác cũng đổi theo.
-
-Bảng màu sáng đã được kiểm tra độ tương phản WCAG AA (chữ chính ≥ 4.5:1, chữ phụ ≥ 3:1) bằng test tự động.
+Xem [hướng dẫn đóng góp](CONTRIBUTING.md#cấu-trúc) để tìm các thành phần giao diện trong mã nguồn.
 
 ## Đóng gói EXE
 
@@ -243,58 +222,29 @@ Các tệp nằm trong `dist/release/v1.5.3/`. EXE chính, EXE tương thích v�
 
 ## Kiểm thử
 
+### Bản native
+
 ```powershell
-python -m ruff check .
+.\native\Build.ps1 -AppSmoke -CaptureSmoke -EditorSmoke
+python tests/verify_native.py dist/native/ScreenShotTool-native.exe
+```
+
+Các bài smoke kiểm tra editor, thao tác chụp, khay hệ thống và cấu hình. `verify_native.py` cần Python 3.11 và `pywin32` để thử khởi động, cập nhật và khôi phục trong thư mục tạm. Có thể truyền thêm `--legacy đường-dẫn-đến-EXE-Python` để đo thời gian mở khay, bộ nhớ và CPU của hai bản.
+
+`-CaptureSmoke` dùng cửa sổ Win32 thật để kiểm tra hai bố cục đa màn hình mô phỏng, với DPI 100%/150% và 125%/175%. Kiểm thử bao gồm vùng chọn qua ranh giới, tọa độ âm và phím Enter, Space, Esc.
+
+### Bản Python
+
+```powershell
+python -m ruff check . ScreenShotTool.pyw
 python -m unittest discover -s tests -v
 ```
 
-Bộ test gồm **329 test**:
-
-| File | Số test | Nội dung |
-|---|---|---|
-| `tests/test_transform.py` | 12 | Test gốc, **không chỉnh sửa**, kiểm tra logic biến đổi |
-| `tests/test_ui_parity.py` | 86 | Hệ thống thiết kế: token, helper màu, component, hành vi widget |
-| `tests/test_ui_smoke.py` | 71 | Tích hợp trên ứng dụng thật: bố cục theo kích thước, đường dẫn sự kiện, wiring dialog, template hoàn tác |
-| `tests/test_runtime_paths.py` | 39 | Đường lỗi: config hỏng/thiếu, clipboard khoá, registry, thiếu icon, hotkey bị chiếm |
-| `tests/test_ui_features.py` | 61 | Undo copy-on-write + ngân sách bộ nhớ, sàn hoàn tác giữ nguyên bản gốc, fit-to-window, debounce resize, 4 định dạng xuất, lịch sử ảnh, ghim ảnh, đổi theme trực tiếp trong editor + tương phản WCAG, chấm tròn cho bút/dạ quang, bố cục toast |
-| `tests/test_updates.py` | 31 | So sánh phiên bản, lý do lỗi (404 / mất mạng / rate limit), callback nền, chọn asset, tải về (không để lại file dở), script thay thế bản cũ |
-| `tests/test_tray_regressions.py` | 18 | Chống tái phát 3 lỗi v1.2.0: menu khay crash, "Giới thiệu" không mở, báo sai lỗi mạng |
-| `tests/test_multi_monitor.py` | 11 | Toạ độ đa màn hình (gốc âm), snapping cửa sổ, DPI awareness |
-
-Đo độ phủ:
-
-```powershell
-python -m coverage run --source=. -m unittest discover -s tests
-python -m coverage report --skip-covered --omit="tests/*,_*.py"
-```
-
-Ngoài ra `tests/visual_check.py` là script (không phải unittest) chụp ảnh giao diện ở nhiều kích thước cửa sổ để kiểm tra bằng mắt.
-
-Bản native có bài kiểm tra cài đặt, chụp và chỉnh sửa qua `.\native\Build.ps1 -AppSmoke -CaptureSmoke -EditorSmoke`. Để kiểm tra khởi động, cập nhật và khôi phục trong thư mục tạm, chạy `python tests/verify_native.py dist/native/ScreenShotTool-native.exe` trên Windows có `pywin32`. Truyền thêm `--legacy đường-dẫn-đến-EXE-Python` để đo thời gian tới khay, bộ nhớ và CPU khi chạy nền của hai bản.
-
-`-CaptureSmoke` mô phỏng hai bố cục màn hình đặt lệch nhau với tỉ lệ 100% và 150%, 125% và 175%. Bài kiểm tra dùng cửa sổ Win32 thật để đối chiếu gốc tọa độ âm, kích thước lớp phủ khi nhận thông báo đổi DPI và từng pixel khi kéo qua ranh giới màn hình. Bài kiểm tra cũng xác nhận kết quả của Enter, Space và Esc trong hai bố cục.
-
-Báo cáo kiểm định độc lập (đợt cải tổ giao diện, tài liệu lịch sử): [`docs/REDESIGN_VERIFICATION.md`](docs/REDESIGN_VERIFICATION.md).
+Workflow phát hành còn kiểm tra nâng cấp từ hai gói Python v1.4.6 đã công bố. Xem [báo cáo kiểm định giao diện Python](docs/REDESIGN_VERIFICATION.md) để tham khảo các kiểm thử lịch sử.
 
 ## Lịch sử phiên bản
 
-Xem [`CHANGELOG.md`](CHANGELOG.md) để có danh sách đầy đủ — mỗi bản ghi rõ phần **Thêm mới / Thay đổi / Sửa lỗi** và liên kết so sánh trên GitHub.
-
-| Phiên bản | Thay đổi chính |
-|---|---|
-| **v1.4.6** | Kiểm tra tự cập nhật từ v1.4.5 |
-| **v1.4.5** | Giảm bộ nhớ sau khi chụp, tăng tốc chỉnh chú thích, thu nhỏ gói tải và sửa lỗi DLL khi khởi động lại sau cập nhật |
-| **v1.4.4** | Khôi phục bản cài khi cập nhật lỗi, sửa phím chụp và phím tắt khi mở nhiều ảnh |
-| **v1.4.3** | Hộp thoại Giới thiệu thêm link GitHub bấm được |
-| **v1.4.2** | Sửa lỗi DLL sau cập nhật bằng cách chuyển sang dạng thư mục app (onedir); file exe 1 file chỉ còn làm cầu nối cho bản cũ cập nhật lên |
-| **v1.4.1** | Tone nâu theo màu icon thay cho tone xanh; sửa Ctrl+Z hoàn tác 2 bước, phím editor F/Delete làm editor không mở được, lỗi sau bước chụp kẹt chế độ chụp, chụp hẹn giờ không hủy được, tải cập nhật không kiểm tra file đủ không |
-| **v1.4.0** | Toast không còn lệch nút Ghim; tự tải và thay thế bản cũ khi cập nhật; bút/dạ quang bấm một lần vẽ được chấm tròn; hoàn tác không còn mất object khi vượt giới hạn (nâng lên 200 bước và giữ bản gốc) |
-| v1.3.0 | Đổi giao diện sáng/tối ngay trong editor; sửa hộp thoại Giới thiệu không hiện khi mở từ khay |
-| v1.2.1 | Sửa menu khay bị lỗi, mục "Giới thiệu" không mở, và thông báo sai lỗi mạng khi kiểm tra cập nhật |
-| v1.2.0 | Toast kết quả, ghim ảnh nổi, ảnh gần đây, phím tắt tuỳ chỉnh |
-| v1.1.1 | Ký số tuỳ chọn trong workflow phát hành |
-| v1.1.0 | Bộ widget tự vẽ, giao diện tối/sáng, inspector dạng drawer, chụp hẹn giờ, kiểm tra cập nhật |
-| v1.0.0 | Bản phát hành đầu tiên |
+Xem [CHANGELOG.md](CHANGELOG.md) để biết thay đổi và cách nâng cấp của từng phiên bản.
 
 ## Phụ thuộc và giới hạn
 
@@ -327,58 +277,21 @@ Ghi cấu hình là **nguyên tử**: ghi file tạm rồi đổi tên, nên m�
 
 ## Đóng góp
 
-Xem [`CONTRIBUTING.md`](CONTRIBUTING.md). Tóm tắt: chạy `ruff` và toàn bộ test trước khi gửi PR, comment bằng tiếng Anh, chuỗi hiển thị bằng tiếng Việt. Phần logic vẽ/transform được khoá bởi `tests/test_transform.py` — không sửa test đó để code chạy qua.
+Xem [CONTRIBUTING.md](CONTRIBUTING.md) để chọn bài kiểm thử phù hợp với phần mã bạn sửa.
 
 ## Chữ ký số và SmartScreen
 
-### Nếu bạn tải và chạy
-
-Bản phát hành hiện **chưa được ký số**, nên lần chạy đầu Windows SmartScreen có thể hiện: *"Windows protected your PC"*.
-
-Cách chạy:
-
-1. Bấm **More info**
-2. Bấm **Run anyway**
-
-Sau lần chạy đầu, Windows ghi nhớ file đó và không hỏi lại (trừ khi file thay đổi).
-
-Muốn chắc chắn file tải về không bị chỉnh sửa trên đường truyền, mỗi Release có kèm file `SHA256SUMS.txt`:
+Bản phát hành hiện **chưa được ký số** và Windows SmartScreen có thể cảnh báo ở lần chạy đầu. Để kiểm tra tệp đã tải, đối chiếu kết quả với `SHA256SUMS.txt` trong cùng bản phát hành.
 
 ```powershell
-Get-FileHash .\ScreenShotTool.exe -Algorithm SHA256
-# so với nội dung SHA256SUMS.txt trong cùng Release
+Get-FileHash .\ScreenShotTool-native.exe -Algorithm SHA256
 ```
 
-### Bật ký số tự động
-
-Workflow phát hành đã có bước ký sẵn. Nó **tự bỏ qua** khi chưa có chứng chỉ, và **tự bật** khi bạn thêm hai secret vào repository:
+Workflow phát hành ký EXE và kiểm tra chữ ký của gói nếu kho có hai secret sau.
 
 | Secret | Nội dung |
 |---|---|
-| `SIGNING_CERT_BASE64` | Nội dung file `.pfx` mã hoá base64 |
-| `SIGNING_CERT_PASSWORD` | Mật khẩu của file `.pfx` |
+| `SIGNING_CERT_BASE64` | Nội dung tệp `.pfx` mã hóa Base64 |
+| `SIGNING_CERT_PASSWORD` | Mật khẩu của tệp `.pfx` |
 
-Tạo chuỗi base64:
-
-```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("chungchi.pfx")) | Set-Clipboard
-```
-
-Thêm secret bằng giao diện GitHub (Settings → Secrets and variables → Actions) hoặc:
-
-```powershell
-gh secret set SIGNING_CERT_BASE64 --repo btanh258/ScreenShotTool < cert.b64
-gh secret set SIGNING_CERT_PASSWORD --repo btanh258/ScreenShotTool
-```
-
-Sau đó mọi Release đều được ký và kiểm tra chữ ký hợp lệ trước khi phát hành.
-
-### Về việc mua chứng chỉ
-
-Không có cách nào để bản phát hành miễn phí hết cảnh báo SmartScreen. Danh tiếng SmartScreen được tích luỹ theo **chứng chỉ**, không theo file: một chứng chỉ mới vẫn bị cảnh báo cho tới khi có đủ lượt tải. Chứng chỉ EV được nhiều nơi quảng cáo là bỏ qua giai đoạn đó, nhưng cần xác minh với nhà cung cấp tại thời điểm mua.
-
-Chứng chỉ EV cần **xác minh doanh nghiệp** (giấy phép kinh doanh), nên cá nhân thường không mua được. Chứng chỉ OV dành cho cá nhân có thể mua nhưng đắt hơn giá trị một công cụ nội bộ nhỏ. Đây là lý do dự án chọn cách **công bố rõ là chưa ký** thay vì ký bằng chứng chỉ tự tạo — chứng chỉ tự tạo còn tệ hơn không ký, vì nó làm cảnh báo trông đáng ngại hơn.
-
-Điều thực sự giúp người dùng tin tưởng ở đây là mã nguồn mở và CI công khai: họ đọc được code, thấy test chạy.
-
-
+Thêm secret tại **Settings → Secrets and variables → Actions** của kho.

@@ -12,7 +12,7 @@ body:
     attributes:
       label: Phiên bản ScreenShotTool
       description: "Xem ở menu khay → Giới thiệu, hoặc tên file trong tab Releases"
-      placeholder: v1.1.0
+      placeholder: v1.5.3
     validations:
       required: true
   - type: dropdown
