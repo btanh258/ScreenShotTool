@@ -43,6 +43,18 @@ def sha256(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
+def clear_legacy_ready(path):
+    # The published Python app creates the file before closing its Windows handle.
+    def remove_when_unlocked():
+        try:
+            path.unlink(missing_ok=True)
+        except PermissionError:
+            return False
+        return True
+
+    wait_for(remove_when_unlocked, "the released Python tray to close its readiness marker", timeout=10)
+
+
 def sample_png():
     """A stable, valid one-pixel history item with no imaging dependency."""
     def chunk(tag, data):
@@ -231,7 +243,7 @@ def verify_migration(release, archive, tag, portable, next_native, conflict=Fals
         with isolated_job() as job:
             with launch(job, current, env) as (old, old_id):
                 wait_for(ready.is_file, "the released Python tray", timeout=60)
-                ready.unlink()
+                clear_legacy_ready(ready)
                 outcome = work / "legacy-helper-started"
                 with launch(job, Path(sys.executable), env, __file__, "--worker", str(current),
                             url, str(old_id), str(outcome)) as (worker, _):
