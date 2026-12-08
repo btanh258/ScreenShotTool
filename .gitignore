@@ -1,0 +1,8 @@
+/rust/target/
+/dist/
+/build/
+__pycache__/
+*.py[cod]
+*.log
+Thumbs.db
+ScreenShotTool_config.json

@@ -1,0 +1,30 @@
+name: Rust tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test Rust
+        run: cargo +stable test --locked --manifest-path rust/Cargo.toml
+      - name: Build Rust
+        run: cargo +stable build --release --locked --manifest-path rust/Cargo.toml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install the Windows smoke test dependency
+        run: python -m pip install "pywin32>=306,<313"
+      - name: Check Rust updater and rollback
+        run: python tests/verify_rust_update.py rust/target/release/ScreenShotTool-rust.exe --skip-no-tray
+      - name: Check the legacy Python updater handoff
+        run: python tests/verify_python_migration.py rust/target/release/ScreenShotTool-rust.exe --skip-no-tray

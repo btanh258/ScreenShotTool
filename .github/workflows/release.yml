@@ -1,0 +1,73 @@
+name: Rust release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      validate_only:
+        description: Build and test the selected tag without publishing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-rust-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+      RELEASE_DIR: dist/release/${{ github.ref_name }}
+      RUST_EXE: rust/target/release/ScreenShotTool-rust.exe
+      BRIDGE_DIR: dist/native-bridge
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the tag and crate version
+        if: ${{ github.ref_type == 'tag' }}
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw "Expected a stable version tag, received $env:RELEASE_TAG."
+          }
+          $metadata = cargo +stable metadata --locked --no-deps --format-version 1 --manifest-path rust/Cargo.toml | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read Rust crate metadata.' }
+          $crate = $metadata.packages | Where-Object { $_.name -ceq 'screenshottool' }
+          if ("v$($crate.version)" -cne $env:RELEASE_TAG) {
+            throw "The crate version $($crate.version) does not match $env:RELEASE_TAG."
+          }
+      - name: Require a tag
+        if: ${{ github.ref_type != 'tag' }}
+        run: throw 'Select the stable tag to validate or publish.'
+      - name: Test Rust
+        run: cargo +stable test --locked --manifest-path rust/Cargo.toml
+      - name: Build Rust
+        run: cargo +stable build --release --locked --manifest-path rust/Cargo.toml
+      - name: Build the legacy native migration bridge
+        run: .\migration\native\Build.ps1 -Version ($env:RELEASE_TAG.Substring(1)) -RustExe $env:RUST_EXE -OutputDirectory $env:BRIDGE_DIR
+      - name: Package release assets
+        run: .\scripts\PackageRelease.ps1 -Tag $env:RELEASE_TAG -RustExe $env:RUST_EXE -OutputDirectory $env:RELEASE_DIR -NativeBridgeExe "$env:BRIDGE_DIR/ScreenShotTool-native.exe" -PythonMigration
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install the Windows smoke test dependency
+        run: python -m pip install "pywin32>=306,<313"
+      - name: Check the packaged Rust updater and rollback
+        run: python tests/verify_rust_update.py "$env:RELEASE_DIR/ScreenShotTool-rust.exe" --skip-no-tray
+      - name: Check the legacy Python updater handoff
+        run: python tests/verify_python_migration.py "$env:RELEASE_DIR/ScreenShotTool.exe" --skip-no-tray
+      - name: Check the legacy native updater handoff
+        run: python tests/verify_native_bridge.py "$env:RELEASE_DIR/ScreenShotTool-native.exe" "$env:RELEASE_DIR/ScreenShotTool-rust.exe" --skip-no-tray
+      - name: Verify the draft assets and publish the release
+        if: ${{ github.event_name == 'push' || inputs.validate_only == false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: .\scripts\PublishRelease.ps1 -Tag $env:RELEASE_TAG -OutputDirectory $env:RELEASE_DIR

@@ -1,0 +1,30 @@
+# ScreenShotTool
+
+Ứng dụng Rust dành cho Windows 10/11 x64 để chụp, chỉnh sửa và chú thích ảnh màn hình.
+
+## Tải và sử dụng
+
+Tải **ScreenShotTool-rust.exe** từ [bản phát hành mới nhất](https://github.com/btanh258/ScreenShotTool/releases/latest) và chạy tệp. Nhấn **Alt+X** hoặc chọn **Chụp màn hình** từ biểu tượng trong khay hệ thống. Kéo để chọn vùng chụp, nhấn **Space** để chụp cửa sổ hoặc **Enter** để chụp toàn bộ màn hình.
+
+Ứng dụng lưu cài đặt và lịch sử chụp trong `%APPDATA%\ScreenShotTool`. Để cập nhật bản Rust, chọn **Kiểm tra cập nhật** trong menu khay.
+
+## Biên dịch và kiểm thử
+
+Cần Rust stable cho MSVC, cùng Visual Studio Build Tools với workload **Desktop development with C++** và Windows SDK.
+
+```powershell
+cargo +stable test --locked --manifest-path rust/Cargo.toml
+cargo +stable build --release --locked --manifest-path rust/Cargo.toml
+.\rust\target\release\ScreenShotTool-rust.exe
+```
+
+Để kiểm tra cập nhật và khôi phục EXE, chạy các lệnh sau với thanh tác vụ Explorer đang hoạt động.
+
+```powershell
+python -m pip install "pywin32>=306,<313"
+python tests/verify_rust_update.py rust/target/release/ScreenShotTool-rust.exe
+```
+
+Workflow phát hành chạy khi đẩy tag ổn định trùng với phiên bản trong `rust/Cargo.toml`. Đối chiếu mã SHA-256 của tệp tải về với `SHA256SUMS.txt` đính kèm.
+
+Giấy phép [MIT](LICENSE). Xem thêm [thông báo bản quyền image-webp](rust/assets/image-webp-LICENSE-MIT).
