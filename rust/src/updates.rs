@@ -1,5 +1,4 @@
 mod http;
-mod native_bridge;
 pub(crate) mod python;
 mod release;
 
@@ -305,10 +304,6 @@ pub fn ready() {
     let (Some(flag), Some(name), None) = (args.next(), args.next(), args.next()) else {
         return;
     };
-    if flag == "--native-bridge-ready" {
-        native_bridge::ready(&name);
-        return;
-    }
     if flag != "--update-ready" {
         return;
     }

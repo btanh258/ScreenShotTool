@@ -12,7 +12,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 $assets = @{}
 $required = @('ScreenShotTool-rust.exe', 'ScreenShotTool-rust-LICENSE.txt')
-$allowed = $required + @('ScreenShotTool-native.exe', 'ScreenShotTool.exe', "ScreenShotTool-$Tag.zip")
+$allowed = $required + @('ScreenShotTool.exe', "ScreenShotTool-$Tag.zip")
 $manifest = Get-Item -LiteralPath (Join-Path $OutputDirectory 'SHA256SUMS.txt')
 foreach ($line in (Get-Content -LiteralPath $manifest.FullName)) {
     if ($line -cnotmatch '^([a-f0-9]{64})  ([A-Za-z0-9][A-Za-z0-9.-]+)$') {

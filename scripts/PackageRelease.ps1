@@ -7,7 +7,6 @@ param(
     [string] $RustExe,
     [Parameter(Mandatory)]
     [string] $OutputDirectory,
-    [string] $NativeBridgeExe,
     [switch] $PythonMigration
 )
 
@@ -48,13 +47,6 @@ $rust = Get-ReleaseExecutable $RustExe
 if ($rust.VersionInfo.OriginalFilename -cne 'ScreenShotTool-rust.exe') {
     throw 'The Rust executable is missing its expected version resource identity.'
 }
-if ($NativeBridgeExe) {
-    $bridge = Get-ReleaseExecutable $NativeBridgeExe
-    $assembly = [Reflection.AssemblyName]::GetAssemblyName($bridge.FullName)
-    if ($assembly.Name -cne 'ScreenShotTool-native' -or $assembly.Version -ne [version] "$version.0") {
-        throw 'The native bridge does not match the assembly identity required by the old updater.'
-    }
-}
 
 $parent = Split-Path -Parent $output
 [IO.Directory]::CreateDirectory($parent) | Out-Null
@@ -75,11 +67,6 @@ try {
     }
     $notices -join "`n" | Set-Content -LiteralPath (Join-Path $files $license) -Encoding utf8
 
-    if ($NativeBridgeExe) {
-        $nativeName = 'ScreenShotTool-native.exe'
-        Copy-Item -LiteralPath $bridge.FullName -Destination (Join-Path $files $nativeName)
-        $names += $nativeName
-    }
     if ($PythonMigration) {
         $alias = 'ScreenShotTool.exe'
         $zip = "ScreenShotTool-$Tag.zip"

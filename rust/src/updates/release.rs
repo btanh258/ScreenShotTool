@@ -235,7 +235,7 @@ mod tests {
             candidate("v2.1.1", ASSET, github, true, digest.clone()),
             candidate(
                 "v3.0.0",
-                "ScreenShotTool-native.exe",
+                "ScreenShotTool.exe",
                 github,
                 false,
                 digest.clone()

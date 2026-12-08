@@ -4,9 +4,9 @@
 
 ## Tải và sử dụng
 
-Tải **ScreenShotTool-rust.exe** từ [bản phát hành mới nhất](https://github.com/btanh258/ScreenShotTool/releases/latest) và chạy tệp. Nhấn **Alt+X** hoặc chọn **Chụp màn hình** từ biểu tượng trong khay hệ thống. Kéo để chọn vùng chụp, nhấn **Space** để chụp cửa sổ hoặc **Enter** để chụp toàn bộ màn hình.
+Từ [bản phát hành mới nhất](https://github.com/btanh258/ScreenShotTool/releases/latest), tải và chạy **ScreenShotTool.exe** cho v1.6.0 hoặc **ScreenShotTool-rust.exe** cho các phiên bản mới hơn. Nhấn **Alt+X** hoặc chọn **Chụp màn hình** từ biểu tượng trong khay hệ thống. Kéo để chọn vùng chụp, nhấn **Space** để chụp cửa sổ hoặc **Enter** để chụp toàn bộ màn hình.
 
-Ứng dụng lưu cài đặt và lịch sử chụp trong `%APPDATA%\ScreenShotTool`. Để cập nhật bản Rust, chọn **Kiểm tra cập nhật** trong menu khay.
+Ứng dụng mặc định lưu cài đặt và lịch sử chụp trong `%APPDATA%\ScreenShotTool`. Nếu đang dùng v1.5.3, hãy thoát ứng dụng từ khay hệ thống, tải tệp mới và chạy từ thư mục của bản cũ để giữ cài đặt và lịch sử đã lưu tại đó. Từ v1.6.0, chọn **Kiểm tra cập nhật** trong menu khay để cập nhật.
 
 ## Biên dịch và kiểm thử
 

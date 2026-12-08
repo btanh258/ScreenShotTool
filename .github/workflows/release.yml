@@ -26,7 +26,6 @@ jobs:
       RELEASE_TAG: ${{ github.ref_name }}
       RELEASE_DIR: dist/release/${{ github.ref_name }}
       RUST_EXE: rust/target/release/ScreenShotTool-rust.exe
-      BRIDGE_DIR: dist/native-bridge
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,10 +49,8 @@ jobs:
         run: cargo +stable test --locked --manifest-path rust/Cargo.toml
       - name: Build Rust
         run: cargo +stable build --release --locked --manifest-path rust/Cargo.toml
-      - name: Build the legacy native migration bridge
-        run: .\migration\native\Build.ps1 -Version ($env:RELEASE_TAG.Substring(1)) -RustExe $env:RUST_EXE -OutputDirectory $env:BRIDGE_DIR
       - name: Package release assets
-        run: .\scripts\PackageRelease.ps1 -Tag $env:RELEASE_TAG -RustExe $env:RUST_EXE -OutputDirectory $env:RELEASE_DIR -NativeBridgeExe "$env:BRIDGE_DIR/ScreenShotTool-native.exe" -PythonMigration
+        run: .\scripts\PackageRelease.ps1 -Tag $env:RELEASE_TAG -RustExe $env:RUST_EXE -OutputDirectory $env:RELEASE_DIR -PythonMigration
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -63,8 +60,6 @@ jobs:
         run: python tests/verify_rust_update.py "$env:RELEASE_DIR/ScreenShotTool-rust.exe" --skip-no-tray
       - name: Check the legacy Python updater handoff
         run: python tests/verify_python_migration.py "$env:RELEASE_DIR/ScreenShotTool.exe" --skip-no-tray
-      - name: Check the legacy native updater handoff
-        run: python tests/verify_native_bridge.py "$env:RELEASE_DIR/ScreenShotTool-native.exe" "$env:RELEASE_DIR/ScreenShotTool-rust.exe" --skip-no-tray
       - name: Verify the draft assets and publish the release
         if: ${{ github.event_name == 'push' || inputs.validate_only == false }}
         env:
