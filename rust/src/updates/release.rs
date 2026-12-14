@@ -8,7 +8,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
 };
 
-pub(super) const ASSET: &str = "ScreenShotTool-rust.exe";
+const ASSET: &str = "ScreenShotTool.exe";
+const LEGACY_ORIGINAL_FILENAME: &str = "ScreenShotTool-rust.exe";
 pub(super) const MAX_ASSET: usize = 64 * 1024 * 1024;
 const REPOSITORY: &str = "https://github.com/btanh258/ScreenShotTool";
 
@@ -16,6 +17,15 @@ const REPOSITORY: &str = "https://github.com/btanh258/ScreenShotTool";
 pub(super) struct Version([u16; 3]);
 
 impl Version {
+    // The 1.6.0 updater also checks the replacement's embedded Windows filename.
+    // The transition build keeps that identity but downloads the new asset name.
+    fn original_filename(self) -> &'static str {
+        match self.0 {
+            [1, 6, 0 | 1] => LEGACY_ORIGINAL_FILENAME,
+            _ => ASSET,
+        }
+    }
+
     pub fn parse(tag: &str) -> Option<Self> {
         let mut parts = tag.strip_prefix('v').unwrap_or(tag).split('.');
         let mut version = [0; 3];
@@ -180,6 +190,11 @@ fn resource_identity(path: &Path) -> Option<Version> {
     if fixed.dwSignature != 0xfeef04bd {
         return None;
     }
+    let version = Version([
+        (fixed.dwFileVersionMS >> 16) as u16,
+        fixed.dwFileVersionMS as u16,
+        (fixed.dwFileVersionLS >> 16) as u16,
+    ]);
     let (languages, length) = query("\\VarFileInfo\\Translation")?;
     for encoding in unsafe { std::slice::from_raw_parts(languages, length) }.chunks_exact(4) {
         let language = u16::from_le_bytes([encoding[0], encoding[1]]);
@@ -192,12 +207,11 @@ fn resource_identity(path: &Path) -> Option<Version> {
             let original = original
                 .chunks_exact(2)
                 .map(|ch| u16::from_le_bytes([ch[0], ch[1]]));
-            if original.take_while(|&ch| ch != 0).eq(ASSET.encode_utf16()) {
-                return Some(Version([
-                    (fixed.dwFileVersionMS >> 16) as u16,
-                    fixed.dwFileVersionMS as u16,
-                    (fixed.dwFileVersionLS >> 16) as u16,
-                ]));
+            if original
+                .take_while(|&ch| ch != 0)
+                .eq(version.original_filename().encode_utf16())
+            {
+                return Some(version);
             }
         }
     }
@@ -210,7 +224,19 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn selects_only_stable_exact_rust_asset_with_digest() {
+    fn preserves_only_the_two_legacy_resource_names() {
+        for patch in [0, 1] {
+            assert_eq!(
+                Version([1, 6, patch]).original_filename(),
+                "ScreenShotTool-rust.exe"
+            );
+        }
+        assert_eq!(Version([1, 6, 2]).original_filename(), "ScreenShotTool.exe");
+        assert_eq!(Version([1, 7, 0]).original_filename(), "ScreenShotTool.exe");
+    }
+
+    #[test]
+    fn selects_only_stable_canonical_asset_with_digest() {
         let candidate = |tag: &str,
                          asset: &str,
                          host: &str,
@@ -235,7 +261,7 @@ mod tests {
             candidate("v2.1.1", ASSET, github, true, digest.clone()),
             candidate(
                 "v3.0.0",
-                "ScreenShotTool.exe",
+                "ScreenShotTool-rust.exe",
                 github,
                 false,
                 digest.clone()
@@ -253,6 +279,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(selected.version, Version([2, 1, 0]));
+        assert_eq!(
+            selected.path,
+            "/btanh258/ScreenShotTool/releases/download/v2.1.0/ScreenShotTool.exe"
+        );
         assert_eq!(selected.sha256, "01".repeat(32));
     }
 
