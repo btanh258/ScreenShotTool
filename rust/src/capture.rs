@@ -1,8 +1,11 @@
 mod clipboard;
 mod native;
 mod overlay;
+pub(crate) mod placement;
 mod results;
 mod targets;
+
+pub(crate) use results::reposition;
 
 use image::RgbaImage;
 use std::ptr::null_mut;

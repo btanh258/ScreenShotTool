@@ -4,9 +4,13 @@
 
 ## Tải và sử dụng
 
-Từ [bản phát hành mới nhất](https://github.com/btanh258/ScreenShotTool/releases/latest), tải và chạy **ScreenShotTool.exe** cho v1.6.0 hoặc **ScreenShotTool-rust.exe** cho các phiên bản mới hơn. Nhấn **Alt+X** hoặc chọn **Chụp màn hình** từ biểu tượng trong khay hệ thống. Kéo để chọn vùng chụp, nhấn **Space** để chụp cửa sổ hoặc **Enter** để chụp toàn bộ màn hình.
+Nếu đang dùng v1.6.0 trở lên, nhấp chuột phải vào biểu tượng ScreenShotTool trong khay hệ thống, chọn **Kiểm tra cập nhật** rồi đồng ý tải và khởi động lại.
 
-Ứng dụng mặc định lưu cài đặt và lịch sử chụp trong `%APPDATA%\ScreenShotTool`. Nếu đang dùng v1.5.3, hãy thoát ứng dụng từ khay hệ thống, tải tệp mới và chạy từ thư mục của bản cũ để giữ cài đặt và lịch sử đã lưu tại đó. Từ v1.6.0, chọn **Kiểm tra cập nhật** trong menu khay để cập nhật.
+Để cài mới, tải và chạy [ScreenShotTool-rust.exe](https://github.com/btanh258/ScreenShotTool/releases/latest/download/ScreenShotTool-rust.exe). Nhấn **Alt+X** hoặc chọn **Chụp màn hình** từ biểu tượng trong khay hệ thống. Kéo để chọn vùng chụp, nhấn **Space** để chụp cửa sổ hoặc **Enter** để chụp toàn bộ màn hình.
+
+Khi thông báo chụp màn hình xuất hiện, kéo phần thân thông báo đến vị trí mong muốn rồi thả chuột để lưu cho lần chụp sau. Trong menu khay, mở **Vị trí thông báo** để chọn một trong bốn góc màn hình hoặc chọn lại **Vị trí tùy chỉnh** đã lưu. Chọn **Góc dưới bên phải** để khôi phục vị trí mặc định.
+
+Ứng dụng mặc định lưu cài đặt và lịch sử chụp trong `%APPDATA%\ScreenShotTool`. Nếu đang dùng v1.5.3, hãy thoát ứng dụng từ khay hệ thống, tải tệp mới và chạy từ thư mục của bản cũ để giữ cài đặt và lịch sử đã lưu tại đó.
 
 ## Biên dịch và kiểm thử
 

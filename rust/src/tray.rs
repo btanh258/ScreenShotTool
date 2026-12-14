@@ -25,6 +25,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use crate::capture::placement;
 use crate::{capture, editor, settings, updates};
 
 pub(crate) use shortcut::Shortcut;
@@ -365,20 +366,22 @@ fn show_menu(hwnd: HWND, point: POINT) {
     let [hotkey, ..] = shortcut::configured(&config);
     let startup = startup::read().unwrap_or(startup::State::Unregistered);
     let recent: Vec<_> = settings::recent().into_iter().take(8).collect();
-    let command = menu::select(
-        hwnd,
-        point,
-        theme::Theme::from_config(&config),
-        &hotkey,
-        startup,
-        &recent,
-    );
+    let command = menu::select(hwnd, point, &config, &hotkey, startup, &recent);
     IN_MENU.set(false);
     match command {
         menu::CAPTURE => queue_capture(hwnd, 0),
         menu::DELAY_3 => queue_capture(hwnd, 3),
         menu::DELAY_5 => queue_capture(hwnd, 5),
         menu::DELAY_10 => queue_capture(hwnd, 10),
+        id @ menu::TOAST_POSITION..=menu::TOAST_CUSTOM => {
+            let key = placement::CORNERS
+                .get((id - menu::TOAST_POSITION) as usize)
+                .map_or("custom", |&(key, _)| key);
+            match placement::select(key) {
+                Ok(()) => capture::reposition(),
+                Err(error) => message(hwnd, "Không lưu được vị trí thông báo", &error),
+            }
+        }
         menu::STARTUP => match startup::toggle() {
             Ok(startup::State::DisabledByWindows) => balloon(
                 hwnd,

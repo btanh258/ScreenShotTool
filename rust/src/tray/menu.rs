@@ -1,5 +1,6 @@
 use std::ptr::{null, null_mut};
 
+use serde_json::Value;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::Controls::{
@@ -11,6 +12,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use super::startup::State;
 use super::theme::{self, Theme, scale};
 use super::wide;
+use crate::capture::placement;
 use crate::icons::{self, Icon};
 
 pub(super) const CAPTURE: u32 = 101;
@@ -23,6 +25,8 @@ pub(super) const CLEAR: u32 = 203;
 pub(super) const UPDATE: u32 = 204;
 pub(super) const ABOUT: u32 = 205;
 pub(super) const EXIT: u32 = 206;
+pub(super) const TOAST_POSITION: u32 = 210;
+pub(super) const TOAST_CUSTOM: u32 = TOAST_POSITION + placement::CORNERS.len() as u32;
 pub(super) const RECENT: u32 = 300;
 
 #[derive(Clone, Copy)]
@@ -187,7 +191,7 @@ impl Drop for Menu {
 pub(super) fn select(
     owner: HWND,
     point: POINT,
-    theme: Theme,
+    config: &Value,
     shortcut: &str,
     startup: State,
     files: &[std::path::PathBuf],
@@ -198,7 +202,7 @@ pub(super) fn select(
         let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
         GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical_dpi);
     }
-    let mut menu = Menu::new(theme, dpi.max(96));
+    let mut menu = Menu::new(Theme::from_config(config), dpi.max(96));
     let root = menu.handle;
     menu.insert(
         root,
@@ -214,6 +218,28 @@ pub(super) fn select(
     menu.item(delay, DELAY_5, "5 giây", None);
     menu.item(delay, DELAY_10, "10 giây", None);
     menu.insert(root, 0, "Chụp sau", "", Some(Icon::Clock), delay);
+    let position = menu.popup();
+    let selected = placement::selected(config);
+    for (index, (key, label)) in placement::CORNERS.into_iter().enumerate() {
+        menu.item(
+            position,
+            TOAST_POSITION + index as u32,
+            label,
+            (selected == key).then_some(Icon::Check),
+        );
+    }
+    menu.separator(position);
+    if placement::has_custom(config) {
+        menu.item(
+            position,
+            TOAST_CUSTOM,
+            "Vị trí tùy chỉnh",
+            (selected == "custom").then_some(Icon::Check),
+        );
+    } else {
+        menu.item(position, 0, "Kéo thông báo để đổi vị trí", None);
+    }
+    menu.insert(root, 0, "Vị trí thông báo", "", Some(Icon::Fit), position);
     let startup_title = if startup == State::DisabledByWindows {
         "Khởi động cùng Windows (đã tắt trong Cài đặt)"
     } else {

@@ -77,7 +77,6 @@ try {
             'Compatibility folder for the legacy ScreenShotTool updater.'
             'The Rust application is self-contained.'
         )
-        Copy-Item -LiteralPath $rust.FullName -Destination (Join-Path $files $alias)
         Copy-Item -LiteralPath $rust.FullName -Destination (Join-Path $folder $alias)
         Compress-Archive -LiteralPath $folder -DestinationPath (Join-Path $files $zip)
 
@@ -86,12 +85,11 @@ try {
         if (!(Test-Path -LiteralPath (Join-Path $unpacked 'ScreenShotTool/_internal/rust-migration.txt') -PathType Leaf)) {
             throw 'The archive is missing the onedir updater compatibility folder.'
         }
-        foreach ($copy in @((Join-Path $files $alias), (Join-Path $unpacked "ScreenShotTool/$alias"))) {
-            if ((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -ne $rustHash) {
-                throw "The compatibility executable differs from the Rust build: $copy"
-            }
+        $copy = Join-Path $unpacked "ScreenShotTool/$alias"
+        if ((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -ne $rustHash) {
+            throw "The compatibility executable differs from the Rust build: $copy"
         }
-        $names += @($alias, $zip)
+        $names += $zip
     }
 
     $sums = foreach ($name in $names) {

@@ -1,4 +1,5 @@
 use super::native::*;
+use super::placement;
 use crate::icons::{self, Icon};
 use crate::tray::theme;
 use image::RgbaImage;
@@ -36,6 +37,25 @@ enum Action {
     Close,
 }
 
+#[derive(Clone, Copy)]
+struct ToastDrag {
+    origin: POINT,
+    offset: POINT,
+    dpi: u32,
+    active: bool,
+}
+
+impl ToastDrag {
+    fn crossed_threshold(self, pointer: POINT) -> bool {
+        let threshold = scale(4, self.dpi) as u32;
+        self.origin
+            .x
+            .abs_diff(pointer.x)
+            .max(self.origin.y.abs_diff(pointer.y))
+            >= threshold
+    }
+}
+
 struct Toast {
     theme: theme::Theme,
     button_font: HFONT,
@@ -51,6 +71,8 @@ struct Toast {
     hovered: Option<Action>,
     focused: Option<Action>,
     pressed: Option<Action>,
+    drag: Option<ToastDrag>,
+    applying_placement: bool,
 }
 
 impl Toast {
@@ -96,6 +118,23 @@ impl Toast {
         } else {
             None
         }
+    }
+
+    fn update_layout(&mut self, bounds: Bounds, dpi: u32) -> bool {
+        let width = bounds.width();
+        let height = bounds.height();
+        if (width, height, dpi) == (self.width, self.height, self.dpi) {
+            return false;
+        }
+        if self.dpi != dpi {
+            let button_font = theme::font(12, FW_SEMIBOLD as i32, dpi);
+            unsafe { DeleteObject(self.button_font) };
+            self.button_font = button_font;
+        }
+        self.width = width;
+        self.height = height;
+        self.dpi = dpi;
+        true
     }
 
     fn paint(&self, dc: HDC) {
@@ -185,7 +224,7 @@ impl Toast {
     }
 
     fn update_countdown(&mut self, window: HWND) {
-        if self.hovered.is_some() || self.focused.is_some() {
+        if self.hovered.is_some() || self.focused.is_some() || self.drag.is_some() {
             if let Some(deadline) = self.deadline.take() {
                 self.paused_remaining = deadline.saturating_duration_since(Instant::now());
                 unsafe { KillTimer(window, TOAST_TIMER) };
@@ -271,17 +310,11 @@ pub(super) fn notify(
     if !old.is_null() {
         unsafe { DestroyWindow(old) };
     }
-    let (work, dpi) = work_area(cursor());
+    let config = crate::settings::load();
+    let (bounds, dpi) = placement::restore(&config, cursor());
     let d = |value| scale(value, dpi);
-    let width = d(384).min(work.width());
-    let height = d(131).min(work.height());
-    let margin = d(16);
-    let bounds = Bounds::xywh(
-        (work.right - width - margin).max(work.left),
-        (work.bottom - height - margin).max(work.top),
-        width,
-        height,
-    );
+    let width = bounds.width();
+    let height = bounds.height();
     let preview_width = d(74) as u32;
     let preview_height = (height - d(37)).max(1) as u32;
     let preview = if image.width() > preview_width || image.height() > preview_height {
@@ -324,13 +357,15 @@ pub(super) fn notify(
         width,
         height,
         dpi,
-        theme: theme::Theme::from_config(&crate::settings::load()),
+        theme: theme::Theme::from_config(&config),
         button_font: theme::font(12, FW_SEMIBOLD as i32, dpi),
         deadline: None,
         paused_remaining: TOAST_LIFETIME,
         hovered: None,
         focused: None,
         pressed: None,
+        drag: None,
+        applying_placement: false,
     };
     register(TOAST_CLASS, Some(toast_proc), IDC_HAND, 0);
     let window = create(
@@ -342,18 +377,77 @@ pub(super) fn notify(
     )?;
     CURRENT_TOAST.set(window);
     round_window(window, width, height, d(13));
-    unsafe {
-        ShowWindow(window, SW_SHOWNOACTIVATE);
-        let mut pointer = cursor();
-        if let Some(toast) = state::<Toast>(window).as_mut() {
-            if WindowFromPoint(pointer) == window && ScreenToClient(window, &mut pointer) != 0 {
-                toast.set_hover(window, toast.action_at(pointer));
-            }
-            toast.update_countdown(window);
-        }
-        UpdateWindow(window);
-    }
+    unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+    refresh_toast_hover(window, cursor());
+    unsafe { UpdateWindow(window) };
     Ok(())
+}
+
+pub(crate) fn reposition() {
+    let window = CURRENT_TOAST.get();
+    if window.is_null() {
+        return;
+    }
+    let pointer = cursor();
+    let (bounds, dpi) = placement::restore(&crate::settings::load(), pointer);
+    place_toast(window, bounds, dpi);
+    refresh_toast_hover(window, pointer);
+}
+
+fn refresh_toast_hover(window: HWND, mut pointer: POINT) {
+    let inside =
+        unsafe { WindowFromPoint(pointer) == window && ScreenToClient(window, &mut pointer) != 0 };
+    if let Some(toast) = unsafe { state::<Toast>(window).as_mut() } {
+        let hovered = if inside {
+            toast.action_at(pointer)
+        } else {
+            None
+        };
+        toast.set_hover(window, hovered);
+        toast.update_countdown(window);
+    }
+}
+
+fn screen_point(window: HWND, mut point: POINT) -> Option<POINT> {
+    (unsafe { ClientToScreen(window, &mut point) } != 0).then_some(point)
+}
+
+fn window_bounds(window: HWND) -> Option<Bounds> {
+    let mut rect = RECT::default();
+    (unsafe { GetWindowRect(window, &mut rect) } != 0).then_some(rect.into())
+}
+
+fn place_toast(window: HWND, bounds: Bounds, dpi: u32) {
+    let current = window_bounds(window);
+    let Some(toast) = (unsafe { state::<Toast>(window).as_mut() }) else {
+        return;
+    };
+    if current == Some(bounds) && toast.dpi == dpi {
+        return;
+    }
+
+    // SetWindowPos can dispatch WM_DPICHANGED before it returns. The caller's bounds
+    // already account for the destination monitor and its DPI.
+    toast.applying_placement = true;
+    let moved = unsafe {
+        SetWindowPos(
+            window,
+            null_mut(),
+            bounds.left,
+            bounds.top,
+            bounds.width(),
+            bounds.height(),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
+    let Some(toast) = (unsafe { state::<Toast>(window).as_mut() }) else {
+        return;
+    };
+    toast.applying_placement = false;
+    if moved != 0 && toast.update_layout(bounds, dpi) {
+        round_window(window, bounds.width(), bounds.height(), scale(13, dpi));
+        unsafe { InvalidateRect(window, null(), 0) };
+    }
 }
 
 fn start_toast_timer(window: HWND, remaining: Duration) {
@@ -394,8 +488,20 @@ unsafe extern "system" fn toast_proc(
             0
         }
         WM_MOUSEMOVE => {
-            let hovered = toast.action_at(mouse_point(lparam));
-            toast.set_hover(window, hovered);
+            let point = mouse_point(lparam);
+            if let Some(drag) = toast.drag.as_mut()
+                && let Some(pointer) = screen_point(window, point)
+                && (drag.active || drag.crossed_threshold(pointer))
+            {
+                drag.active = true;
+                let (bounds, dpi) = placement::dragged(pointer, drag.offset, drag.dpi);
+                toast.pressed = None;
+                toast.set_hover(window, None);
+                place_toast(window, bounds, dpi);
+            } else {
+                let hovered = toast.action_at(point);
+                toast.set_hover(window, hovered);
+            }
             0
         }
         WM_MOUSELEAVE => {
@@ -403,31 +509,86 @@ unsafe extern "system" fn toast_proc(
             0
         }
         WM_LBUTTONDOWN => {
-            toast.pressed = toast.action_at(mouse_point(lparam));
-            unsafe {
-                SetCapture(window);
-                InvalidateRect(window, null(), 0);
+            let point = mouse_point(lparam);
+            toast.pressed = toast.action_at(point);
+            toast.drag =
+                if toast.pressed == Some(Action::Edit) && !toast.edit_bounds().contains(point) {
+                    screen_point(window, point).map(|origin| ToastDrag {
+                        origin,
+                        offset: point,
+                        dpi: toast.dpi,
+                        active: false,
+                    })
+                } else {
+                    None
+                };
+            toast.set_hover(window, toast.pressed);
+            toast.update_countdown(window);
+            unsafe { SetCapture(window) };
+            if unsafe { GetCapture() } != window
+                && let Some(toast) = unsafe { state::<Toast>(window).as_mut() }
+            {
+                toast.drag = None;
+                toast.update_countdown(window);
             }
+            unsafe { InvalidateRect(window, null(), 0) };
             0
         }
         WM_LBUTTONUP => {
+            let point = mouse_point(lparam);
+            let pointer = screen_point(window, point);
+            let drag = toast.drag.take().filter(|drag| {
+                drag.active || pointer.is_some_and(|pointer| drag.crossed_threshold(pointer))
+            });
+            let pressed = toast.pressed.take();
             let action = toast
-                .action_at(mouse_point(lparam))
-                .filter(|action| toast.pressed == Some(*action));
-            toast.pressed = None;
+                .action_at(point)
+                .filter(|action| pressed == Some(*action));
             if unsafe { GetCapture() } == window {
                 unsafe { ReleaseCapture() };
             }
-            if let Some(action) = action {
+            if let Some(drag) = drag {
+                if let Some(pointer) = pointer {
+                    let (bounds, dpi) = placement::dragged(pointer, drag.offset, drag.dpi);
+                    place_toast(window, bounds, dpi);
+                }
+                refresh_toast_hover(window, pointer.unwrap_or_else(cursor));
+                if let Some(bounds) = window_bounds(window)
+                    && let Err(error) = placement::save(bounds)
+                {
+                    super::show_error("Không thể lưu vị trí thông báo", &error);
+                }
+            } else if let Some(action) = action {
                 do_action(window, action);
             } else {
+                refresh_toast_hover(window, pointer.unwrap_or_else(cursor));
                 unsafe { InvalidateRect(window, null(), 0) };
             }
             0
         }
-        WM_CAPTURECHANGED => {
-            toast.pressed = None;
-            unsafe { InvalidateRect(window, null(), 0) };
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
+            let was_pressed = toast.pressed.take().is_some();
+            let was_dragging = toast.drag.take().is_some();
+            if message == WM_CANCELMODE && unsafe { GetCapture() } == window {
+                unsafe { ReleaseCapture() };
+            }
+            if was_pressed || was_dragging {
+                refresh_toast_hover(window, cursor());
+                unsafe { InvalidateRect(window, null(), 0) };
+            }
+            0
+        }
+        WM_DPICHANGED => {
+            if !toast.applying_placement {
+                let suggested = unsafe { *(lparam as *const RECT) };
+                let pointer = POINT {
+                    x: suggested.left,
+                    y: suggested.top,
+                };
+                let (bounds, dpi) =
+                    placement::dragged(pointer, POINT::default(), wparam as u16 as u32);
+                place_toast(window, bounds, dpi);
+            }
             0
         }
         WM_KEYDOWN if matches!(wparam, ENTER | SPACE) => {
@@ -701,5 +862,25 @@ unsafe extern "system" fn pin_proc(
             DefWindowProcW(window, message, wparam, lparam)
         },
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_threshold_uses_press_dpi_and_screen_coordinates() {
+        let drag = ToastDrag {
+            origin: POINT { x: -1200, y: 800 },
+            offset: POINT { x: 18, y: 35 },
+            dpi: 144,
+            active: false,
+        };
+
+        assert!(!drag.crossed_threshold(drag.origin));
+        assert!(!drag.crossed_threshold(POINT { x: -1195, y: 795 }));
+        assert!(drag.crossed_threshold(POINT { x: -1206, y: 800 }));
+        assert!(drag.crossed_threshold(POINT { x: -1200, y: 806 }));
     }
 }

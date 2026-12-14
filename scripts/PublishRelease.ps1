@@ -12,7 +12,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 $assets = @{}
 $required = @('ScreenShotTool-rust.exe', 'ScreenShotTool-rust-LICENSE.txt')
-$allowed = $required + @('ScreenShotTool.exe', "ScreenShotTool-$Tag.zip")
+$allowed = $required + @("ScreenShotTool-$Tag.zip")
 $manifest = Get-Item -LiteralPath (Join-Path $OutputDirectory 'SHA256SUMS.txt')
 foreach ($line in (Get-Content -LiteralPath $manifest.FullName)) {
     if ($line -cnotmatch '^([a-f0-9]{64})  ([A-Za-z0-9][A-Za-z0-9.-]+)$') {
@@ -30,9 +30,6 @@ foreach ($line in (Get-Content -LiteralPath $manifest.FullName)) {
 }
 foreach ($name in $required) {
     if (!$assets.ContainsKey($name)) { throw "Missing required asset: $name" }
-}
-if ($assets.ContainsKey('ScreenShotTool.exe') -ne $assets.ContainsKey("ScreenShotTool-$Tag.zip")) {
-    throw 'The Python migration requires both compatibility assets.'
 }
 $manifestHash = (Get-FileHash -LiteralPath $manifest.FullName -Algorithm SHA256).Hash
 $assets[$manifest.Name] = @{ File = $manifest; Digest = "sha256:$manifestHash" }
