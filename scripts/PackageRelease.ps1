@@ -44,7 +44,7 @@ function Get-ReleaseExecutable([string] $Path) {
 }
 
 $rust = Get-ReleaseExecutable $RustExe
-if ($rust.VersionInfo.OriginalFilename -cne 'ScreenShotTool-rust.exe') {
+if ($rust.VersionInfo.OriginalFilename -cne 'ScreenShotTool.exe') {
     throw 'The Rust executable is missing its expected version resource identity.'
 }
 
@@ -54,8 +54,8 @@ $staging = Join-Path $parent ('.sst-package-' + [guid]::NewGuid().ToString('N'))
 $files = Join-Path $staging 'assets'
 [IO.Directory]::CreateDirectory($files) | Out-Null
 try {
-    $name = 'ScreenShotTool-rust.exe'
-    $license = 'ScreenShotTool-rust-LICENSE.txt'
+    $name = 'ScreenShotTool.exe'
+    $license = 'ScreenShotTool-LICENSE.txt'
     $names = @($name, $license)
     Copy-Item -LiteralPath $rust.FullName -Destination (Join-Path $files $name)
     $rustHash = (Get-FileHash -LiteralPath $rust.FullName -Algorithm SHA256).Hash

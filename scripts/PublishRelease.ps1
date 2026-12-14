@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 
 $assets = @{}
-$required = @('ScreenShotTool-rust.exe', 'ScreenShotTool-rust-LICENSE.txt')
+$required = @('ScreenShotTool.exe', 'ScreenShotTool-LICENSE.txt')
 $allowed = $required + @("ScreenShotTool-$Tag.zip")
 $manifest = Get-Item -LiteralPath (Join-Path $OutputDirectory 'SHA256SUMS.txt')
 foreach ($line in (Get-Content -LiteralPath $manifest.FullName)) {

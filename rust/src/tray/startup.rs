@@ -182,8 +182,8 @@ mod tests {
         ));
         let run = format!(r"{}\Run", fixture.0);
         let approval = format!(r"{}\Approval", fixture.0);
-        let command = wide(r#""C:\Program Files\ScreenShotTool-rust.exe""#);
-        let another = wide(r#""C:\Users\Tester\Downloads\ScreenShotTool-rust.exe""#);
+        let command = wide(r#""C:\Program Files\ScreenShotTool.exe""#);
+        let another = wide(r#""C:\Users\Tester\Downloads\ScreenShotTool.exe""#);
         assert_eq!(read_at(&run, &approval, &command), Ok(State::Unregistered));
         assert_eq!(toggle_at(&run, &approval, &command), Ok(State::Enabled));
         assert_eq!(read_at(&run, &approval, &another), Ok(State::Unregistered));

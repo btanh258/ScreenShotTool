@@ -11,7 +11,7 @@ pub(super) fn get(
     limit: usize,
     redirects: bool,
 ) -> Result<Vec<u8>, String> {
-    let agent = wide(concat!("ScreenShotTool-rust/", env!("CARGO_PKG_VERSION")));
+    let agent = wide(concat!("ScreenShotTool/", env!("CARGO_PKG_VERSION")));
     let host = wide(host);
     let path = wide(path);
     let session = Handle::new(unsafe {

@@ -1,12 +1,12 @@
 [package]
 name = "screenshottool"
-version = "1.6.1"
+version = "1.6.2"
 edition = "2024"
 license = "MIT"
 description = "A Windows screenshot capture and annotation tool"
 
 [[bin]]
-name = "ScreenShotTool-rust"
+name = "ScreenShotTool"
 path = "src/main.rs"
 
 [dependencies]
