@@ -3,6 +3,7 @@ use super::placement;
 use crate::icons::{self, Icon};
 use crate::tray::theme;
 use image::RgbaImage;
+use serde_json::Value;
 use std::cell::Cell;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
@@ -19,6 +20,7 @@ use windows_sys::core::w;
 const TOAST_CLASS: *const u16 = w!("ScreenShotTool.CaptureToast");
 const PIN_CLASS: *const u16 = w!("ScreenShotTool.PinnedCapture");
 const TOAST_TIMER: usize = 1;
+const TOAST_ENABLED: &str = "capture_toast_enabled";
 const TOAST_LIFETIME: Duration = Duration::from_secs(6);
 const TOAST_PROGRESS_INTERVAL_MS: u32 = 100;
 const ESCAPE: usize = VK_ESCAPE as usize;
@@ -300,17 +302,40 @@ impl Drop for Toast {
     }
 }
 
+pub(crate) fn toast_enabled(config: &Value) -> bool {
+    config[TOAST_ENABLED].as_bool().unwrap_or(true)
+}
+
+pub(crate) fn set_toast_enabled(enabled: bool) -> Result<(), String> {
+    crate::settings::set(TOAST_ENABLED, Value::Bool(enabled))?;
+    if !enabled {
+        dismiss_toast();
+    }
+    Ok(())
+}
+
+fn dismiss_toast() {
+    let old = CURRENT_TOAST.get();
+    if !old.is_null() {
+        unsafe { DestroyWindow(old) };
+    }
+}
+
 pub(super) fn notify(
     image: RgbaImage,
     copied: bool,
     bytes: Option<usize>,
     saved: bool,
 ) -> Result<(), String> {
-    let old = CURRENT_TOAST.get();
-    if !old.is_null() {
-        unsafe { DestroyWindow(old) };
-    }
+    dismiss_toast();
     let config = crate::settings::load();
+    if !toast_enabled(&config) {
+        // Keep the only copy accessible if both output paths failed.
+        if !copied && !saved {
+            return crate::editor::open(image);
+        }
+        return Ok(());
+    }
     let (bounds, dpi) = placement::restore(&config, cursor());
     let d = |value| scale(value, dpi);
     let width = bounds.width();
@@ -868,6 +893,18 @@ unsafe extern "system" fn pin_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_toast_is_enabled_unless_explicitly_disabled() {
+        use serde_json::json;
+
+        assert!(toast_enabled(&json!({})));
+        assert!(toast_enabled(&json!({TOAST_ENABLED: "invalid"})));
+        assert!(toast_enabled(&json!({TOAST_ENABLED: true})));
+        assert!(!toast_enabled(
+            &json!({TOAST_ENABLED: false, "toast_position": "custom"})
+        ));
+    }
 
     #[test]
     fn drag_threshold_uses_press_dpi_and_screen_coordinates() {

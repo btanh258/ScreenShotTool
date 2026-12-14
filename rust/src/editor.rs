@@ -1,8 +1,12 @@
 mod canvas;
 mod chrome;
+mod color_dialog;
+mod color_model;
+mod color_spectrum;
 mod document;
 mod files;
 mod graphics;
+mod screen_picker;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -17,9 +21,6 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM}
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
-use windows_sys::Win32::UI::Controls::Dialogs::{
-    CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW,
-};
 use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, EM_LIMITTEXT, EM_SETSEL, WM_MOUSELEAVE};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -228,7 +229,6 @@ struct State {
     text_background: bool,
     status: String,
     keys: [Option<crate::tray::Shortcut>; 4],
-    custom_colors: [u32; 16],
     slider_start: Option<i32>,
 }
 
@@ -273,7 +273,6 @@ impl State {
             text_background: false,
             status: String::new(),
             keys: [None, None, None, None],
-            custom_colors: [0; 16],
             slider_start: None,
         };
         state.load_preferences();
@@ -282,7 +281,7 @@ impl State {
 
     fn load_preferences(&mut self) {
         let settings = crate::settings::load();
-        if let Some(value) = settings["color"].as_str().and_then(read_color) {
+        if let Some(value) = settings["color"].as_str().and_then(color_model::parse_hex) {
             self.color = value;
         }
         let width = settings["width"]
@@ -1194,7 +1193,7 @@ impl State {
                     .wrapping_add(1013904223);
                 self.change_color(state >> 8);
             }
-            Action::Custom => return Effect::Color(self.color, self.custom_colors),
+            Action::Custom => return Effect::Color(self.color, self.theme),
             Action::TextBackground => self.toggle_background(),
             Action::Fit => self.fit(),
             Action::ZoomOut | Action::Actual | Action::ZoomIn => {
@@ -1661,7 +1660,7 @@ enum Effect {
     About,
     Shortcuts,
     Export(Action, RgbaImage, Option<PathBuf>),
-    Color(u32, [u32; 16]),
+    Color(u32, Theme),
     Error(&'static str, String),
 }
 
@@ -1722,34 +1721,13 @@ fn run_effect(hwnd: HWND, cell: &RefCell<State>, effect: Effect) {
                 ),
             }
         }
-        Effect::Color(color, mut palette) => {
-            let mut options = CHOOSECOLORW {
-                lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
-                hwndOwner: hwnd,
-                rgbResult: colorref(color),
-                lpCustColors: palette.as_mut_ptr(),
-                Flags: CC_FULLOPEN | CC_RGBINIT,
-                ..Default::default()
-            };
-            if unsafe { ChooseColorW(&mut options) } != 0 {
-                let mut state = cell.borrow_mut();
-                state.custom_colors = palette;
-                state.change_color(chrome::rgb(options.rgbResult));
-            }
-        }
+        Effect::Color(color, theme) => match color_dialog::choose(hwnd, color, theme) {
+            Ok(Some(rgb)) => cell.borrow_mut().change_color(rgb),
+            Ok(None) => {}
+            Err(error) => crate::tray::message(hwnd, "Không thể chọn màu", &error),
+        },
         Effect::Error(title, error) => crate::tray::message(hwnd, title, &error),
     }
-}
-
-fn read_color(value: &str) -> Option<u32> {
-    let value = value.strip_prefix('#')?;
-    if value.len() == 3 {
-        let base = u32::from_str_radix(value, 16).ok()?;
-        return Some(((base & 0xf00) * 0x1100) | ((base & 0xf0) * 0x110) | ((base & 0xf) * 0x11));
-    }
-    (value.len() == 6)
-        .then(|| u32::from_str_radix(value, 16).ok())
-        .flatten()
 }
 
 fn read_text(hwnd: HWND) -> String {

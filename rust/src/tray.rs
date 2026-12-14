@@ -373,6 +373,11 @@ fn show_menu(hwnd: HWND, point: POINT) {
         menu::DELAY_3 => queue_capture(hwnd, 3),
         menu::DELAY_5 => queue_capture(hwnd, 5),
         menu::DELAY_10 => queue_capture(hwnd, 10),
+        menu::TOGGLE_TOAST => {
+            if let Err(error) = capture::set_toast_enabled(!capture::toast_enabled(&config)) {
+                message(hwnd, "Không lưu được cài đặt thông báo", &error);
+            }
+        }
         id @ menu::TOAST_POSITION..=menu::TOAST_CUSTOM => {
             let key = placement::CORNERS
                 .get((id - menu::TOAST_POSITION) as usize)

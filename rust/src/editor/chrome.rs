@@ -197,7 +197,7 @@ pub fn label(action: Action) -> &'static str {
             "Trắng",
         ][index],
         Action::Random => "Màu ngẫu nhiên",
-        Action::Custom => "Chọn màu khác",
+        Action::Custom => "Chọn màu hoặc lấy màu màn hình",
         Action::TextBackground => "Tô nền chữ",
         Action::ZoomOut => "Thu nhỏ",
         Action::Actual => "1:1",
@@ -425,7 +425,7 @@ pub fn fill(dc: HDC, area: Area, color: u32) {
     }
 }
 
-fn rounded(dc: HDC, area: Area, background: u32, edge: u32, radius: i32) {
+pub(super) fn rounded(dc: HDC, area: Area, background: u32, edge: u32, radius: i32) {
     if !visible(dc, area) {
         return;
     }
@@ -443,7 +443,7 @@ fn rounded(dc: HDC, area: Area, background: u32, edge: u32, radius: i32) {
     }
 }
 
-fn outline(dc: HDC, area: Area, edge: u32, radius: i32) {
+pub(super) fn outline(dc: HDC, area: Area, edge: u32, radius: i32) {
     if !visible(dc, area) {
         return;
     }
@@ -511,7 +511,7 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    fn new(scale: f32) -> Self {
+    pub(super) fn new(scale: f32) -> Self {
         let size = |p: f32| (p * scale).round() as i32;
         Self {
             body: font(size(13.0), FW_NORMAL, w!("Segoe UI")),
@@ -1149,7 +1149,9 @@ impl Chrome {
                     enabled as i32,
                 );
                 let updated = match button.action {
-                    Action::Custom => Some(format!("Màu đang dùng #{color:06X} · Chọn màu khác")),
+                    Action::Custom => Some(format!(
+                        "Màu đang dùng #{color:06X} · Chọn màu hoặc lấy màu màn hình"
+                    )),
                     Action::TextBackground => Some(format!(
                         "Tô nền chữ · {}",
                         if text_background { "Bật" } else { "Tắt" }

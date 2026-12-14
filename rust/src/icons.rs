@@ -42,6 +42,9 @@ pub(crate) enum Icon {
     RotateRight,
     Capture,
     Clock,
+    Bell,
+    ToastCorner { right: bool, bottom: bool },
+    Move,
     Power,
     Check,
     History,
@@ -67,6 +70,22 @@ pub(crate) fn draw(dc: HDC, icon: Icon, bounds: RECT, size: i32, ink: u32, detai
     if let Some(canvas) = Painter::new(dc, bounds, size, ink, detail) {
         paint(&canvas, icon);
     }
+}
+
+// The track is 40 × 22 logical pixels, centered on the same grid as the menu icons.
+pub(crate) fn draw_switch(dc: HDC, bounds: RECT, size: i32, on: bool, track: u32, thumb: u32) {
+    let Some(p) = Painter::new(dc, bounds, size, track, track) else {
+        return;
+    };
+    if on {
+        p.dot((1., 10.), 11.);
+        p.dot((19., 10.), 11.);
+        p.detail_rect([1., -1., 18., 22.]);
+    } else {
+        p.rounded([-9.2, -0.2, 38.4, 20.4], 10.2);
+    }
+    unsafe { GdipSetSolidFillColor(p.detail, 0xff00_0000 | thumb) };
+    p.dot((if on { 19. } else { 1. }, 10.), 7.);
 }
 
 type Coord = (f32, f32);
@@ -385,6 +404,35 @@ fn paint(p: &Painter, icon: Icon) {
             p.ellipse([2.25, 2.25, 15.5, 15.5]);
             p.line([(10., 5.5), (10., 10.), (13.35, 11.75)]);
             p.dot((10., 10.), 1.05);
+        }
+        Icon::Bell => {
+            p.path(
+                (3.3, 14.9),
+                &[
+                    Line((5., 12.2)),
+                    Line((5., 8.4)),
+                    Curve((5., 1.8), (15., 1.8), (15., 8.4)),
+                    Line((15., 12.2)),
+                    Line((16.7, 14.9)),
+                ],
+                true,
+            );
+            p.line([(10., 1.6), (10., 3.3)]);
+            p.arc([8., 14.5, 4., 3.8], 36., 108.);
+        }
+        Icon::ToastCorner { right, bottom } => {
+            p.rounded([1.7, 3.3, 16.6, 13.4], 2.5);
+            let x = if right { 10.2 } else { 4.1 };
+            let y = if bottom { 10.3 } else { 5.7 };
+            p.detail_rect([x, y, 5.7, 4.]);
+        }
+        Icon::Move => {
+            p.line([(1.8, 10.), (18.2, 10.)]);
+            p.line([(10., 1.8), (10., 18.2)]);
+            p.line([(7.4, 4.4), (10., 1.8), (12.6, 4.4)]);
+            p.line([(7.4, 15.6), (10., 18.2), (12.6, 15.6)]);
+            p.line([(4.4, 7.4), (1.8, 10.), (4.4, 12.6)]);
+            p.line([(15.6, 7.4), (18.2, 10.), (15.6, 12.6)]);
         }
         Icon::Power => {
             p.arc([2.7, 3.5, 14.6, 14.6], -48., 276.);

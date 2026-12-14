@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "screenshottool"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "image",
  "serde_json",

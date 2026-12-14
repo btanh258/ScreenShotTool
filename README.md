@@ -8,9 +8,17 @@
 
 Để cài mới, tải và chạy [ScreenShotTool.exe](https://github.com/btanh258/ScreenShotTool/releases/latest/download/ScreenShotTool.exe). Nhấn **Alt+X** hoặc chọn **Chụp màn hình** từ biểu tượng trong khay hệ thống. Kéo để chọn vùng chụp, nhấn **Space** để chụp cửa sổ hoặc **Enter** để chụp toàn bộ màn hình.
 
+Trong menu khay hệ thống, mở **Vị trí thông báo** và tắt công tắc **Hiện thông báo sau khi chụp** để ẩn cửa sổ xem trước. Các vị trí sẽ mờ đi và dấu chọn vẫn đánh dấu vị trí đã lưu. Ảnh vẫn được sao chép vào clipboard và lưu trong **Ảnh gần đây**. Ứng dụng nhớ lựa chọn này sau khi khởi động lại. Nếu cả sao chép và lưu đều thất bại, trình chỉnh sửa sẽ mở để bạn có thể lưu ảnh thủ công.
+
 Khi thông báo chụp màn hình xuất hiện, kéo phần thân thông báo đến vị trí mong muốn rồi thả chuột để lưu cho lần chụp sau. Trong menu khay, mở **Vị trí thông báo** để chọn một trong bốn góc màn hình hoặc chọn lại **Vị trí tùy chỉnh** đã lưu. Chọn **Góc dưới bên phải** để khôi phục vị trí mặc định.
 
 Ứng dụng mặc định lưu cài đặt và lịch sử chụp trong `%APPDATA%\ScreenShotTool`. Nếu đang dùng v1.5.3, hãy thoát ứng dụng từ khay hệ thống, tải tệp mới và chạy từ thư mục của bản cũ để giữ cài đặt và lịch sử đã lưu tại đó.
+
+## Chọn màu trong trình chỉnh sửa
+
+Bấm ô màu có biểu tượng ống hút để mở **Chọn màu**. Kéo trên bảng màu và thanh sắc độ hoặc nhập HEX, RGB hay HSL. Bấm ô **Ban đầu** để lấy lại màu cũ. **Lưu màu** đưa màu đang chọn vào bảng riêng có tối đa 16 màu. Bấm **Áp dụng** để lưu các thay đổi hoặc **Hủy** để bỏ qua.
+
+Để lấy màu từ ứng dụng khác, chọn **Lấy màu màn hình** rồi nhấn **Space** để tạm ẩn hoặc hiện lại trình chỉnh sửa. Đưa con trỏ tới điểm cần lấy, xem vùng phóng đại và mã HEX, sau đó nhấp chuột trái hoặc nhấn **Enter**. Nhấn **Esc** hoặc nhấp chuột phải để hủy lấy màu.
 
 ## Biên dịch và kiểm thử
 

@@ -25,6 +25,7 @@ pub(super) const CLEAR: u32 = 203;
 pub(super) const UPDATE: u32 = 204;
 pub(super) const ABOUT: u32 = 205;
 pub(super) const EXIT: u32 = 206;
+pub(super) const TOGGLE_TOAST: u32 = 207;
 pub(super) const TOAST_POSITION: u32 = 210;
 pub(super) const TOAST_CUSTOM: u32 = TOAST_POSITION + placement::CORNERS.len() as u32;
 pub(super) const RECENT: u32 = 300;
@@ -39,16 +40,36 @@ struct Fonts {
 impl Fonts {
     fn new(dpi: u32) -> Self {
         Self {
-            label: theme::font(13, FW_NORMAL as i32, dpi),
-            primary: theme::font(13, FW_SEMIBOLD as i32, dpi),
-            key: theme::font(12, FW_NORMAL as i32, dpi),
+            label: theme::font(15, FW_NORMAL as i32, dpi),
+            primary: theme::font(15, FW_SEMIBOLD as i32, dpi),
+            key: theme::font(13, FW_NORMAL as i32, dpi),
         }
+    }
+}
+
+enum Trailing {
+    None,
+    Shortcut(String),
+    Switch(bool),
+    Position { checked: bool, enabled: bool },
+}
+
+impl Trailing {
+    fn checked(&self) -> bool {
+        matches!(
+            self,
+            Self::Switch(true) | Self::Position { checked: true, .. }
+        )
+    }
+
+    fn disabled(&self) -> bool {
+        matches!(self, Self::Position { enabled: false, .. })
     }
 }
 
 struct Row {
     label: String,
-    key: String,
+    trailing: Trailing,
     icon: Option<Icon>,
     fonts: Fonts,
     theme: Theme,
@@ -58,12 +79,10 @@ struct Row {
 }
 
 impl Row {
-    fn primary(&self) -> bool {
-        !self.key.is_empty()
-    }
-
     fn label_font(&self) -> HFONT {
-        if self.primary() {
+        if matches!(self.trailing, Trailing::Shortcut(_) | Trailing::Switch(_))
+            || self.trailing.checked()
+        {
             self.fonts.primary
         } else {
             self.fonts.label
@@ -71,11 +90,11 @@ impl Row {
     }
 
     fn key_width(&self, dc: HDC) -> i32 {
-        if self.key.is_empty() {
+        let Trailing::Shortcut(key) = &self.trailing else {
             return 0;
-        }
+        };
         let old = unsafe { SelectObject(dc, self.fonts.key) };
-        let width = theme::text_width(dc, &self.key) + scale(14, self.dpi);
+        let width = theme::text_width(dc, key) + scale(14, self.dpi);
         unsafe { SelectObject(dc, old) };
         width.min(scale(140, self.dpi))
     }
@@ -121,7 +140,7 @@ impl Menu {
     }
 
     fn item(&mut self, handle: HMENU, id: u32, label: &str, icon: Option<Icon>) {
-        self.insert(handle, id, label, "", icon, null_mut());
+        self.insert(handle, id, label, Trailing::None, icon, null_mut());
     }
 
     fn insert(
@@ -129,7 +148,7 @@ impl Menu {
         handle: HMENU,
         id: u32,
         label: &str,
-        key: &str,
+        trailing: Trailing,
         icon: Option<Icon>,
         submenu: HMENU,
     ) {
@@ -137,7 +156,7 @@ impl Menu {
         let separator = label.is_empty();
         self.rows.push(Box::new(Row {
             label: label.to_owned(),
-            key: key.to_owned(),
+            trailing,
             icon,
             fonts: self.fonts,
             theme: self.theme,
@@ -155,10 +174,14 @@ impl Menu {
                 | MIIM_STATE
                 | if submenu.is_null() { 0 } else { MIIM_SUBMENU },
             fType: MFT_OWNERDRAW,
-            fState: if id == 0 && submenu.is_null() {
+            fState: (if (id == 0 && submenu.is_null()) || row.trailing.disabled() {
                 MFS_DISABLED
             } else {
                 MFS_ENABLED
+            }) | if row.trailing.checked() {
+                MFS_CHECKED
+            } else {
+                0
             },
             wID: id,
             hSubMenu: submenu,
@@ -173,6 +196,57 @@ impl Menu {
 
     fn separator(&mut self, handle: HMENU) {
         self.item(handle, 0, "", None);
+    }
+
+    fn add_toast_positions(&mut self, config: &Value) {
+        let menu = self.popup();
+        let enabled = crate::capture::toast_enabled(config);
+        let selected = placement::selected(config);
+        self.insert(
+            menu,
+            TOGGLE_TOAST,
+            "Hiện thông báo sau khi chụp",
+            Trailing::Switch(enabled),
+            Some(Icon::Bell),
+            null_mut(),
+        );
+        self.separator(menu);
+        for (index, (key, label)) in placement::CORNERS.into_iter().enumerate() {
+            self.insert(
+                menu,
+                TOAST_POSITION + index as u32,
+                label,
+                Trailing::Position {
+                    checked: selected == key,
+                    enabled,
+                },
+                Some(Icon::ToastCorner {
+                    right: key.ends_with("_right"),
+                    bottom: key.starts_with("bottom_"),
+                }),
+                null_mut(),
+            );
+        }
+        self.separator(menu);
+        self.insert(
+            menu,
+            TOAST_CUSTOM,
+            "Vị trí tùy chỉnh",
+            Trailing::Position {
+                checked: selected == "custom",
+                enabled: enabled && placement::has_custom(config),
+            },
+            Some(Icon::Move),
+            null_mut(),
+        );
+        self.insert(
+            self.handle,
+            0,
+            "Vị trí thông báo",
+            Trailing::None,
+            Some(Icon::Bell),
+            menu,
+        );
     }
 }
 
@@ -208,7 +282,7 @@ pub(super) fn select(
         root,
         CAPTURE,
         "Chụp màn hình",
-        shortcut,
+        Trailing::Shortcut(shortcut.to_owned()),
         Some(Icon::Capture),
         null_mut(),
     );
@@ -217,29 +291,15 @@ pub(super) fn select(
     menu.item(delay, DELAY_3, "3 giây", None);
     menu.item(delay, DELAY_5, "5 giây", None);
     menu.item(delay, DELAY_10, "10 giây", None);
-    menu.insert(root, 0, "Chụp sau", "", Some(Icon::Clock), delay);
-    let position = menu.popup();
-    let selected = placement::selected(config);
-    for (index, (key, label)) in placement::CORNERS.into_iter().enumerate() {
-        menu.item(
-            position,
-            TOAST_POSITION + index as u32,
-            label,
-            (selected == key).then_some(Icon::Check),
-        );
-    }
-    menu.separator(position);
-    if placement::has_custom(config) {
-        menu.item(
-            position,
-            TOAST_CUSTOM,
-            "Vị trí tùy chỉnh",
-            (selected == "custom").then_some(Icon::Check),
-        );
-    } else {
-        menu.item(position, 0, "Kéo thông báo để đổi vị trí", None);
-    }
-    menu.insert(root, 0, "Vị trí thông báo", "", Some(Icon::Fit), position);
+    menu.insert(
+        root,
+        0,
+        "Chụp sau",
+        Trailing::None,
+        Some(Icon::Clock),
+        delay,
+    );
+    menu.add_toast_positions(config);
     let startup_title = if startup == State::DisabledByWindows {
         "Khởi động cùng Windows (đã tắt trong Cài đặt)"
     } else {
@@ -267,7 +327,14 @@ pub(super) fn select(
         menu.separator(recent);
         menu.item(recent, CLEAR, "Xóa lịch sử ảnh", Some(Icon::Delete));
     }
-    menu.insert(root, 0, "Ảnh gần đây", "", Some(Icon::History), recent);
+    menu.insert(
+        root,
+        0,
+        "Ảnh gần đây",
+        Trailing::None,
+        Some(Icon::History),
+        recent,
+    );
     menu.separator(root);
     menu.item(root, UPDATE, "Kiểm tra cập nhật", Some(Icon::Refresh));
     menu.item(
@@ -303,7 +370,7 @@ pub(super) unsafe fn measure(item: &mut MEASUREITEMSTRUCT) -> bool {
     let px = |value| scale(value, row.dpi);
     if row.separator {
         item.itemWidth = 0;
-        item.itemHeight = px(9) as u32;
+        item.itemHeight = px(11) as u32;
         return true;
     }
 
@@ -315,15 +382,20 @@ pub(super) unsafe fn measure(item: &mut MEASUREITEMSTRUCT) -> bool {
         SelectObject(dc, old);
         ReleaseDC(null_mut(), dc);
     }
-    let trailing = if row.primary() {
-        px(28) + shortcut_width
-    } else if row.submenu {
-        px(24)
-    } else {
-        px(12)
+    let trailing = match row.trailing {
+        Trailing::Shortcut(_) => px(33) + shortcut_width,
+        Trailing::Switch(_) => px(68),
+        Trailing::Position { .. } => px(46),
+        Trailing::None if row.submenu => px(32),
+        Trailing::None => px(16),
     };
-    item.itemWidth = (px(43) + label_width + trailing).clamp(px(145), px(415)) as u32;
-    item.itemHeight = px(if row.primary() { 37 } else { 32 }) as u32;
+    let (minimum, height) = match row.trailing {
+        Trailing::Shortcut(_) => (268, 42),
+        Trailing::Switch(_) => (292, 42),
+        _ => (145, 39),
+    };
+    item.itemWidth = (px(48) + label_width + trailing).clamp(px(minimum), px(470)) as u32;
+    item.itemHeight = px(height) as u32;
     true
 }
 
@@ -352,7 +424,8 @@ pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT) -> bool {
         return true;
     }
 
-    let active = item.itemState & ODS_SELECTED != 0;
+    let disabled = item.itemState & (ODS_DISABLED | ODS_GRAYED) != 0 || row.trailing.disabled();
+    let active = !disabled && item.itemState & ODS_SELECTED != 0;
     if active {
         theme::round_rect(
             dc,
@@ -362,55 +435,53 @@ pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT) -> bool {
                 right: bounds.right - px(4),
                 bottom: bounds.bottom - px(1),
             },
-            px(6),
+            px(7),
             palette.selection,
             None,
         );
     }
-    let disabled = item.itemState & (ODS_DISABLED | ODS_GRAYED) != 0;
+    let fade = |color: u32| {
+        if palette.high_contrast {
+            return palette.muted;
+        }
+        // Average each COLORREF channel independently.
+        ((color & 0xfefefe) >> 1) + ((palette.window & 0xfefefe) >> 1)
+    };
     let ink = if disabled {
-        palette.muted
-    } else if active {
+        fade(palette.text)
+    } else if active
+        || (!palette.high_contrast
+            && matches!(row.trailing, Trailing::Position { checked: true, .. }))
+    {
         palette.selection_text
     } else {
         palette.text
     };
+    let glyph = if disabled {
+        fade(palette.accent)
+    } else if active {
+        ink
+    } else {
+        palette.accent
+    };
+    let glyph = icons::rgb(glyph);
     if let Some(icon) = row.icon {
         let slot = RECT {
-            left: bounds.left + px(9),
-            right: bounds.left + px(35),
+            left: bounds.left + px(14),
+            right: bounds.left + px(36),
             ..bounds
         };
-        if row.primary() && !palette.high_contrast && !active && !disabled {
-            let middle = (bounds.top + bounds.bottom) / 2;
-            theme::round_rect(
-                dc,
-                RECT {
-                    top: middle - px(13),
-                    bottom: middle + px(13),
-                    ..slot
-                },
-                px(6),
-                palette.selection,
-                None,
-            );
-        }
-        let glyph = if active || disabled {
-            ink
-        } else {
-            palette.accent
-        };
-        icons::draw(dc, icon, slot, px(19), icons::rgb(glyph), icons::rgb(glyph));
+        icons::draw(dc, icon, slot, px(20), glyph, glyph);
     }
 
     let mut caption = RECT {
-        left: bounds.left + px(43),
-        right: bounds.right - px(if row.submenu { 24 } else { 12 }),
+        left: bounds.left + px(48),
+        right: bounds.right - px(if row.submenu { 28 } else { 15 }),
         ..bounds
     };
     let old = unsafe { SelectObject(dc, row.label_font()) };
     let flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
-    if row.primary() {
+    if let Trailing::Shortcut(shortcut) = &row.trailing {
         let shortcut_width = row.key_width(dc);
         let middle = (bounds.top + bounds.bottom) / 2;
         let key = RECT {
@@ -436,7 +507,7 @@ pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT) -> bool {
                 right: key.right - px(5),
                 ..key
             },
-            &row.key,
+            shortcut,
             if active && !palette.high_contrast {
                 palette.text
             } else if active {
@@ -448,6 +519,42 @@ pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT) -> bool {
         );
         unsafe { SelectObject(dc, row.label_font()) };
         caption.right = key.left - px(16);
+    } else if let Trailing::Switch(on) = row.trailing {
+        let track = RECT {
+            left: caption.right - px(40),
+            right: caption.right,
+            ..bounds
+        };
+        let (color, thumb) = match (palette.high_contrast, on) {
+            (true, false) => (ink, ink),
+            (true, true) => (
+                ink,
+                if active {
+                    palette.selection
+                } else {
+                    palette.window
+                },
+            ),
+            (false, false) => (palette.muted, palette.muted),
+            (false, true) => (
+                palette.accent,
+                if palette.dark {
+                    palette.window
+                } else {
+                    palette.input
+                },
+            ),
+        };
+        icons::draw_switch(dc, track, px(20), on, icons::rgb(color), icons::rgb(thumb));
+        caption.right = track.left - px(10);
+    } else if let Trailing::Position { checked: true, .. } = row.trailing {
+        let mark = RECT {
+            left: caption.right - px(20),
+            right: caption.right,
+            ..bounds
+        };
+        icons::draw(dc, Icon::Check, mark, px(18), glyph, glyph);
+        caption.right = mark.left - px(10);
     }
     theme::draw_text(dc, caption, &row.label, ink, flags);
     if row.submenu && palette.dark {
@@ -469,4 +576,43 @@ pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT) -> bool {
     }
     unsafe { SelectObject(dc, old) };
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn toast_submenu_keeps_selection_when_disabled() {
+        for (enabled, custom) in [(true, false), (true, true), (false, true)] {
+            let mut config = json!({
+                "theme": "light", "capture_toast_enabled": enabled,
+                "toast_position": "custom"
+            });
+            if custom {
+                config["toast_custom_position"] = json!({"monitor":"DISPLAY1", "x":0.4, "y":0.7});
+            }
+            let mut menu = Menu::new(Theme::from_config(&config), 96);
+            menu.add_toast_positions(&config);
+            let positions = unsafe { GetSubMenu(menu.handle, 0) };
+            assert!(!positions.is_null());
+            let state = |id| unsafe { GetMenuState(positions, id, MF_BYCOMMAND) };
+            assert_eq!(unsafe { GetMenuItemID(positions, 0) }, TOGGLE_TOAST);
+            assert_eq!(state(TOGGLE_TOAST) & MFS_DISABLED, 0);
+            assert_eq!(state(TOGGLE_TOAST) & MFS_CHECKED != 0, enabled);
+            let selected = if custom {
+                TOAST_CUSTOM
+            } else {
+                TOAST_POSITION + 3
+            };
+            for id in TOAST_POSITION..=TOAST_CUSTOM {
+                assert_eq!(
+                    state(id) & MFS_DISABLED != 0,
+                    !enabled || (id == TOAST_CUSTOM && !custom)
+                );
+                assert_eq!(state(id) & MFS_CHECKED != 0, id == selected);
+            }
+        }
+    }
 }
