@@ -79,20 +79,38 @@ struct SelectionVisual {
     handles: [Bounds; 4],
 }
 
-pub(super) fn start() -> Result<(), String> {
-    if !ACTIVE.get().is_null() {
-        return Ok(());
-    }
+pub(crate) struct Frame {
+    desktop: Bounds,
+    frozen: Surface,
+}
 
-    let desktop = unsafe {
+fn desktop_bounds() -> Bounds {
+    unsafe {
         Bounds::xywh(
             GetSystemMetrics(SM_XVIRTUALSCREEN),
             GetSystemMetrics(SM_YVIRTUALSCREEN),
             GetSystemMetrics(SM_CXVIRTUALSCREEN),
             GetSystemMetrics(SM_CYVIRTUALSCREEN),
         )
+    }
+}
+
+impl Frame {
+    pub(crate) fn freeze() -> Result<Self, String> {
+        let desktop = desktop_bounds();
+        let frozen = Surface::frozen(desktop)?;
+        Ok(Self { desktop, frozen })
+    }
+}
+
+pub(crate) fn start(frame: Option<Frame>) -> Result<(), String> {
+    if !ACTIVE.get().is_null() {
+        return Ok(());
+    }
+    let Frame { desktop, frozen } = match frame {
+        Some(frame) if frame.desktop == desktop_bounds() => frame,
+        _ => Frame::freeze()?,
     };
-    let frozen = Surface::frozen(desktop)?;
     let (send, receive) = mpsc::channel();
     let sample = Sample::from_surface(&frozen);
     drop(

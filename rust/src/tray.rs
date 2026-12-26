@@ -1,5 +1,6 @@
 mod dialogs;
 mod menu;
+mod menu_capture;
 mod shortcut;
 mod startup;
 pub(crate) mod theme;
@@ -20,7 +21,7 @@ use windows_sys::Win32::UI::Controls::Dialogs::{
 };
 use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_ESCAPE,
+    GetAsyncKeyState, MOD_ALT, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_ESCAPE,
 };
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -32,12 +33,14 @@ pub(crate) use shortcut::Shortcut;
 
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 const FIRST_MESSAGE: u32 = WM_APP + 2;
+const ALT_RELEASED: u32 = WM_APP + 3;
 const TRAY_ID: u32 = 1;
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 const CAPTURE_KEY: i32 = 1;
 const CANCEL_KEY: i32 = 2;
 const CAPTURE_TIMER: usize = 1;
 const NOTIFICATION_TIMER: usize = 2;
+const MENU_FRAME_TIMER: usize = 3;
 
 struct Delay {
     deadline: Instant,
@@ -51,6 +54,7 @@ thread_local! {
     static OPEN_ON_START: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static WARNED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     static IN_MENU: Cell<bool> = const { Cell::new(false) };
+    static MENU_SHOT: Cell<Option<capture::Frame>> = const { Cell::new(None) };
     static DELAY: RefCell<Option<Delay>> = const { RefCell::new(None) };
     static ICON_ADDED: Cell<bool> = const { Cell::new(false) };
     static ICON_ATTEMPTS: Cell<u8> = const { Cell::new(0) };
@@ -229,6 +233,7 @@ fn register_hotkey(hwnd: HWND) {
         UnregisterHotKey(hwnd, CAPTURE_KEY);
         RegisterHotKey(hwnd, CAPTURE_KEY, key.modifiers | MOD_NOREPEAT, key.key) != 0
     };
+    menu_capture::configure(registered && key.modifiers & MOD_ALT != 0);
     if !registered && WARNED.with_borrow_mut(|warned| warned.insert(key.text.clone())) {
         balloon(
             hwnd,
@@ -244,6 +249,7 @@ fn register_hotkey(hwnd: HWND) {
 pub(crate) fn edit_shortcuts(owner: HWND) {
     let hwnd = WINDOW.get();
     if !hwnd.is_null() {
+        menu_capture::configure(false);
         unsafe { UnregisterHotKey(hwnd, CAPTURE_KEY) };
     }
     dialogs::show(dialogs::Page::Shortcuts, owner);
@@ -301,6 +307,33 @@ fn open_image(owner: HWND, path: &Path) {
     }
 }
 
+fn start_capture(hwnd: HWND, frame: Option<capture::Frame>) {
+    if let Err(error) = capture::start(frame) {
+        message(hwnd, "Không thể chụp màn hình", &error);
+    }
+}
+
+fn capture_hotkey(hwnd: HWND) {
+    let frame = menu_capture::take();
+    if DELAY.with_borrow(Option::is_some) {
+        return;
+    }
+    if IN_MENU.get() {
+        // TrackPopupMenu runs a nested message loop. Freeze before ending it,
+        // then let the loop unwind before the overlay takes mouse capture.
+        let frame = frame.map_or_else(capture::Frame::freeze, Ok);
+        match frame {
+            Ok(frame) => {
+                MENU_SHOT.set(Some(frame));
+                unsafe { EndMenu() };
+            }
+            Err(error) => message(hwnd, "Không thể chụp màn hình", &error),
+        }
+    } else {
+        start_capture(hwnd, frame);
+    }
+}
+
 fn queue_capture(hwnd: HWND, seconds: u64) {
     if DELAY.with_borrow(Option::is_some) {
         return;
@@ -352,8 +385,8 @@ fn capture_tick(hwnd: HWND) {
     });
     if let Some(capture_now) = action {
         finish_delay(hwnd);
-        if capture_now && let Err(error) = capture::start() {
-            message(hwnd, "Không thể chụp màn hình", &error);
+        if capture_now {
+            start_capture(hwnd, None);
         }
     }
 }
@@ -368,6 +401,9 @@ fn show_menu(hwnd: HWND, point: POINT) {
     let recent: Vec<_> = settings::recent().into_iter().take(8).collect();
     let command = menu::select(hwnd, point, &config, &hotkey, startup, &recent);
     IN_MENU.set(false);
+    if let Some(frame) = MENU_SHOT.take() {
+        return start_capture(hwnd, Some(frame));
+    }
     match command {
         menu::CAPTURE => queue_capture(hwnd, 0),
         menu::DELAY_3 => queue_capture(hwnd, 3),
@@ -452,9 +488,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, command: u32, w: WPARAM, l: LP
         WM_DRAWITEM if l != 0 && unsafe { menu::draw(&*(l as *const DRAWITEMSTRUCT)) } => return 1,
         WM_TIMER if w == CAPTURE_TIMER => capture_tick(hwnd),
         WM_TIMER if w == NOTIFICATION_TIMER => retry_icon(hwnd),
-        WM_HOTKEY if w == CAPTURE_KEY as usize => queue_capture(hwnd, 0),
+        WM_TIMER if w == MENU_FRAME_TIMER => menu_capture::expire(),
+        ALT_RELEASED => drop(menu_capture::take()),
+        WM_HOTKEY if w == CAPTURE_KEY as usize => capture_hotkey(hwnd),
         WM_HOTKEY if w == CANCEL_KEY as usize => finish_delay(hwnd),
         WM_DESTROY => {
+            menu_capture::configure(false);
             finish_delay(hwnd);
             WINDOW.set(null_mut());
             unsafe {

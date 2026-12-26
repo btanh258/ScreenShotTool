@@ -5,6 +5,7 @@ pub(crate) mod placement;
 mod results;
 mod targets;
 
+pub(crate) use overlay::{Frame, start};
 pub(crate) use results::{reposition, set_toast_enabled, toast_enabled};
 
 use image::RgbaImage;
@@ -12,10 +13,6 @@ use std::ptr::null_mut;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
 };
-
-pub fn start() -> Result<(), String> {
-    overlay::start()
-}
 
 pub fn copy_image(image: &RgbaImage) -> Result<(), String> {
     let png = crate::settings::encode_png(image)?;
