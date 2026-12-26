@@ -4,6 +4,7 @@ mod notifications;
 mod overlay;
 pub(crate) mod placement;
 mod results;
+mod shell_toasts;
 mod snap;
 mod targets;
 

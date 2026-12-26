@@ -1,5 +1,5 @@
 use super::native::*;
-use super::snap::{Targets, Wheel, Window, menu_bounds, surface_bounds, windows_on};
+use super::snap::{Menu, Targets, Wheel, Window, menu_bounds, surface_bounds, windows_on};
 use super::targets::Sample;
 use std::cell::Cell;
 use std::ptr::{null, null_mut};
@@ -43,6 +43,8 @@ struct Overlay {
     targets: Targets,
     wheel: Wheel,
     pending_targets: Option<Receiver<Targets>>,
+    pending_toasts: Option<super::shell_toasts::Pending>,
+    shell_active: bool,
     theme: Theme,
     pointer: POINT,
     edge_pointer: POINT,
@@ -74,12 +76,13 @@ struct Plate {
 #[derive(Clone, Copy)]
 struct SelectionVisual {
     bounds: Bounds,
+    outline: Bounds,
     size_plate: Plate,
     handles: [Bounds; 4],
 }
 
 pub(crate) struct Frame {
-    menus: Vec<Bounds>,
+    menus: Vec<Menu>,
     desktop: Bounds,
     frozen: Surface,
 }
@@ -87,6 +90,7 @@ pub(crate) struct Frame {
 pub(crate) struct PopupImage {
     desktop: Bounds,
     area: Bounds,
+    menu: Menu,
     pixels: Surface,
 }
 
@@ -124,6 +128,7 @@ impl PopupImage {
         (unsafe { IsWindowVisible(window) } != 0).then_some(Self {
             desktop,
             area,
+            menu: Menu::record(window, desktop, rect.into()),
             pixels,
         })
     }
@@ -146,8 +151,8 @@ impl PopupImage {
                 SRCCOPY,
             );
             GdiFlush();
-            if restored != 0 && !frame.menus.contains(&dest) {
-                frame.menus.push(dest);
+            if restored != 0 && !frame.menus.contains(&self.menu) {
+                frame.menus.push(self.menu);
             }
         }
     }
@@ -193,11 +198,19 @@ pub(crate) fn start(frame: Option<Frame>) -> Result<(), String> {
         _ => Frame::freeze()?,
     };
     let monitors = monitors_on(desktop);
-    let mut windows = windows_on(desktop, menus);
+    let (estimates, pending_toasts) = super::shell_toasts::start(
+        desktop,
+        monitors
+            .iter()
+            .map(|m| m.bounds.offset(desktop.left, desktop.top)),
+    );
+    let shell_active = pending_toasts.is_some() || !estimates.is_empty();
+    let mut windows = windows_on(desktop, menus, &frozen);
     for monitor in &monitors {
         let cards = super::notifications::cards(&frozen, monitor.bounds, monitor.dpi);
         super::snap::add_cards(&mut windows, cards);
     }
+    super::snap::add_shell_cards(&mut windows, estimates, false);
     let owners = windows.clone();
     let (send, receive) = mpsc::channel();
     let sample = Sample::from_surface(&frozen);
@@ -219,6 +232,8 @@ pub(crate) fn start(frame: Option<Frame>) -> Result<(), String> {
         targets: Targets::default(),
         wheel: Wheel::default(),
         pending_targets: Some(receive),
+        pending_toasts,
+        shell_active,
         pointer: POINT::default(),
         edge_pointer: POINT::default(),
         press: None,
@@ -252,6 +267,11 @@ pub(crate) fn start(frame: Option<Frame>) -> Result<(), String> {
             return Err(error);
         }
         SetForegroundWindow(window);
+        // Shell banners occupy a higher z-order band than a topmost overlay.
+        // Route the real pointer to the foreground capture window before hover.
+        if shell_active && GetForegroundWindow() == window && GetCapture() != window {
+            SetCapture(window);
+        }
         RegisterHotKey(window, CANCEL_HOTKEY, MOD_NOREPEAT, u32::from(VK_ESCAPE));
         SetTimer(window, TIMER, 25, None);
         UpdateWindow(window);
@@ -321,7 +341,11 @@ unsafe extern "system" fn window_proc(
         WM_LBUTTONDOWN => {
             overlay.begin_press(lparam);
             overlay.refresh(window);
-            unsafe { SetCapture(window) };
+            // Calling SetCapture twice on the same HWND can synchronously
+            // send WM_CAPTURECHANGED and clear the press we just recorded.
+            if unsafe { GetCapture() } != window {
+                unsafe { SetCapture(window) };
+            }
             0
         }
         WM_LBUTTONUP => {
@@ -332,7 +356,7 @@ unsafe extern "system" fn window_proc(
                 None
             };
             overlay.press = None;
-            if unsafe { GetCapture() } == window {
+            if (selection.is_some() || !overlay.shell_active) && unsafe { GetCapture() } == window {
                 unsafe { ReleaseCapture() };
             }
             if let Some(selection) = selection {
@@ -356,8 +380,14 @@ unsafe extern "system" fn window_proc(
             handle_key(window, overlay, ESCAPE);
             0
         }
+        WM_ACTIVATE if wparam & 0xffff != WA_INACTIVE as usize && overlay.shell_active => {
+            if unsafe { GetCapture() }.is_null() {
+                unsafe { SetCapture(window) };
+            }
+            unsafe { DefWindowProcW(window, message, wparam, lparam) }
+        }
         WM_ACTIVATE if wparam & 0xffff == WA_INACTIVE as usize => {
-            if overlay.pending_targets.is_none() {
+            if overlay.pending_targets.is_none() && overlay.pending_toasts.is_none() {
                 overlay.last_key = key_down();
                 unsafe { SetTimer(window, TIMER, 25, None) };
             }
@@ -375,11 +405,23 @@ unsafe extern "system" fn window_proc(
                     Err(mpsc::TryRecvError::Empty) => {}
                 }
             }
+            if let Some(cards) = overlay
+                .pending_toasts
+                .as_ref()
+                .and_then(|pending| pending.poll())
+            {
+                overlay.pending_toasts = None;
+                if !cards.is_empty() {
+                    super::snap::add_shell_cards(&mut overlay.windows, cards, true);
+                    overlay.wheel = Wheel::default();
+                    overlay.refresh(window);
+                }
+            }
             let foreground = unsafe { GetForegroundWindow() } == window;
             let key = key_down();
             let new_key = key.filter(|_| key != overlay.last_key);
             overlay.last_key = key;
-            if foreground && overlay.pending_targets.is_none() {
+            if foreground && overlay.pending_targets.is_none() && overlay.pending_toasts.is_none() {
                 unsafe { KillTimer(window, TIMER) };
             } else if let Some(key) = new_key.filter(|_| !foreground) {
                 handle_key(window, overlay, key);
@@ -507,7 +549,7 @@ impl Visuals {
 
 impl SelectionVisual {
     fn accents(self) -> [Bounds; 8] {
-        let [top, bottom, left, right] = frame_edges(self.bounds, scale(2, self.size_plate.dpi));
+        let [top, bottom, left, right] = frame_edges(self.outline, scale(2, self.size_plate.dpi));
         let [top_left, bottom_left, top_right, bottom_right] = self.handles;
         [
             top,
@@ -769,8 +811,24 @@ impl Overlay {
             selection.bottom + d(6)
         }
         .clamp(bounds.top, bounds.bottom - height);
+        // Draw outside the live toast. The saved pixels still use selection.
+        let outline = if self.shell_active
+            && self.press.as_ref().is_none_or(|p| !p.dragged)
+            && self.windows.iter().any(|w| w.is_notification(selection))
+        {
+            Bounds {
+                left: selection.left - d(4),
+                top: selection.top - d(4),
+                right: selection.right + d(4),
+                bottom: selection.bottom + d(4),
+            }
+            .intersect(self.frozen.bounds())
+        } else {
+            selection
+        };
         SelectionVisual {
             bounds: selection,
+            outline,
             size_plate: Plate {
                 bounds: Bounds::xywh(x, y, width, height),
                 dpi: monitor.dpi,
@@ -1090,6 +1148,8 @@ mod tests {
             targets: Targets::default(),
             wheel: Wheel::default(),
             pending_targets: None,
+            pending_toasts: None,
+            shell_active: false,
             theme: Theme {
                 window: 0,
                 panel: 0,
@@ -1116,7 +1176,12 @@ mod tests {
         let area = Bounds::xywh(-18, -27, 6, 4);
         let background = RgbaImage::from_pixel(12, 10, Rgba([15, 38, 50, 255]));
         let menu = RgbaImage::from_pixel(6, 4, Rgba([207, 220, 240, 255]));
+        let target = Menu {
+            bounds: surface_bounds(desktop, area),
+            dpi: None,
+        };
         let popup = |desktop| PopupImage {
+            menu: target,
             desktop,
             area,
             pixels: Surface::from_image(&menu).unwrap(),
@@ -1132,7 +1197,7 @@ mod tests {
         let mut expected = background;
         image::imageops::replace(&mut expected, &menu, 2, 3);
         assert_eq!(frame.frozen.crop(frame.frozen.bounds()), expected);
-        assert_eq!(frame.menus, vec![Bounds::xywh(2, 3, 6, 4)]);
+        assert_eq!(frame.menus, vec![target]);
     }
 
     #[test]

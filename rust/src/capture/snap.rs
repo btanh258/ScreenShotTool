@@ -1,5 +1,5 @@
 //! Keep hit testing local to the frozen desktop. No Win32 calls on pointer movement.
-use super::native::Bounds;
+use super::native::{Bounds, Surface, scale};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
@@ -25,6 +25,10 @@ pub(super) struct Window {
 }
 
 impl Window {
+    pub fn is_notification(&self, bounds: Bounds) -> bool {
+        self.kind == Kind::Notification && self.bounds == bounds
+    }
+
     pub fn menu(bounds: Bounds) -> Self {
         Self {
             bounds,
@@ -55,6 +59,116 @@ fn forms_dropdown(class: &str, style: u32, ex: u32) -> bool {
         && (class.contains(".Window.20808.") || class.contains(".Window.808."))
         && style & (WS_POPUP | WS_CHILD | WS_CAPTION) == WS_POPUP
         && ex & WS_EX_TOPMOST != 0
+}
+
+// Chromium uses the same class for main windows, tooltips and menu hosts.
+// Only treat a chrome popup as a menu when focused or reported by MENUPOPUPSTART.
+fn chrome_menu(hwnd: HWND) -> bool {
+    let mut name = [0u16; 48];
+    let n = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32) } as usize;
+    n == "Chrome_WidgetWin_1".len()
+        && name[..n - 1]
+            .iter()
+            .copied()
+            .eq("Chrome_WidgetWin_".encode_utf16())
+        && unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32 & (WS_POPUP | WS_CHILD | WS_CAPTION)
+            == WS_POPUP
+        && unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32 & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW)
+            == (WS_EX_TOPMOST | WS_EX_TOOLWINDOW)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Menu {
+    pub bounds: Bounds,
+    pub dpi: Option<u32>,
+}
+
+impl Menu {
+    pub fn record(hwnd: HWND, desktop: Bounds, rect: Bounds) -> Self {
+        Self {
+            // Keep the unclipped origin. A menu's shadow can extend off-screen.
+            bounds: rect.offset(-desktop.left, -desktop.top),
+            dpi: chrome_menu(hwnd).then(|| {
+                unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(hwnd) }.clamp(96, 480)
+            }),
+        }
+    }
+
+    pub fn target(self, frozen: &Surface) -> Bounds {
+        let screen = frozen.bounds();
+        let rect = self.bounds;
+        let Some(dpi) = self.dpi else {
+            return rect.intersect(screen);
+        };
+        // Chromium shadow insets scale with the window DPI. Check for the
+        // shadow-to-fill transition before cropping; unshadowed menus keep
+        // their full bounds. Run this after the hotkey, outside the Alt hook.
+        let inset = scale(12, dpi);
+        let inner = Bounds {
+            left: rect.left + scale(24, dpi),
+            top: rect.top + inset,
+            right: rect.right - scale(24, dpi),
+            bottom: rect.bottom - scale(36, dpi),
+        };
+        if !usable(inner) {
+            return rect.intersect(screen);
+        }
+        let edge = |vertical: bool, boundary: i32, sign: i32| {
+            let (start, length) = if vertical {
+                (inner.top, inner.height())
+            } else {
+                (inner.left, inner.width())
+            };
+            let mut best = (0, 0);
+            for delta in [0, -1, 1, -2, 2] {
+                let a = boundary + delta;
+                let mut hits = 0;
+                for i in 2..=14 {
+                    let b = start + length * i / 16;
+                    let pt = |v| {
+                        if vertical {
+                            POINT { x: v, y: b }
+                        } else {
+                            POINT { x: b, y: v }
+                        }
+                    };
+                    let inside = pt(a);
+                    let outside = pt(a - sign);
+                    let further = pt(a + sign);
+                    if !screen.contains(outside) || !screen.contains(further) {
+                        continue;
+                    }
+                    let value = frozen.rgb(inside)[1];
+                    if value.abs_diff(frozen.rgb(outside)[1]) >= 5
+                        && value.abs_diff(frozen.rgb(further)[1]) <= 5
+                    {
+                        hits += 1;
+                    }
+                }
+                if hits > best.0 {
+                    best = (hits, delta);
+                }
+            }
+            (best.0 >= 6).then_some(best.1)
+        };
+        let sides = [
+            edge(true, inner.left, 1),
+            edge(false, inner.top, 1),
+            edge(true, inner.right - 1, -1),
+            edge(false, inner.bottom - 1, -1),
+        ];
+        if sides.iter().flatten().count() < 2 {
+            return rect.intersect(screen);
+        }
+        let [l, t, r, b] = sides.map(Option::unwrap_or_default);
+        Bounds {
+            left: inner.left + l,
+            top: inner.top + t,
+            right: inner.right + r,
+            bottom: inner.bottom + b,
+        }
+        .intersect(screen)
+    }
 }
 
 pub(crate) fn is_popup(hwnd: HWND) -> bool {
@@ -95,19 +209,24 @@ pub(crate) fn menu_windows() -> Vec<HWND> {
             found.push(hwnd);
         }
     }
+    let foreground = unsafe { GetForegroundWindow() };
+    if !foreground.is_null() && chrome_menu(foreground) {
+        found.push(foreground);
+    }
     found
 }
 
-pub(super) fn menu_bounds(desktop: Bounds, popup: HWND) -> Vec<Bounds> {
+pub(super) fn menu_bounds(desktop: Bounds, popup: HWND) -> Vec<Menu> {
     let mut menus = menu_windows();
-    if !popup.is_null() && !menus.contains(&popup) && is_popup(popup) {
+    if !popup.is_null() && !menus.contains(&popup) && (is_popup(popup) || chrome_menu(popup)) {
         menus.push(popup);
     }
     menus
         .into_iter()
-        .filter_map(visible_rect)
-        .map(|r| surface_bounds(desktop, r))
-        .filter(|&b| usable(b))
+        .filter_map(|w| {
+            let rect = visible_rect(w)?;
+            usable(rect.intersect(desktop)).then(|| Menu::record(w, desktop, rect))
+        })
         .collect()
 }
 
@@ -122,8 +241,13 @@ fn visible_rect(hwnd: HWND) -> Option<Bounds> {
     }
 }
 
-pub(super) fn windows_on(desktop: Bounds, menus: Vec<Bounds>) -> Vec<Window> {
-    let mut windows: Vec<_> = menus.into_iter().map(Window::menu).collect();
+pub(super) fn windows_on(desktop: Bounds, menus: Vec<Menu>, frozen: &Surface) -> Vec<Window> {
+    let mut windows: Vec<_> = menus
+        .into_iter()
+        .map(|menu| menu.target(frozen))
+        .filter(|&b| usable(b))
+        .map(Window::menu)
+        .collect();
     let mut ctx = (desktop, &mut windows);
     unsafe {
         EnumWindows(
@@ -152,6 +276,32 @@ pub(super) fn add_cards(windows: &mut Vec<Window>, cards: Vec<Bounds>) {
         {
             continue;
         }
+        windows.insert(
+            index,
+            Window {
+                bounds,
+                id: 0,
+                kind: Kind::Notification,
+            },
+        );
+    }
+}
+
+// A verified shell rectangle takes precedence over approximate image edges
+// and controls below the transparent host. Context menus still take priority.
+pub(super) fn add_shell_cards(windows: &mut Vec<Window>, cards: Vec<Bounds>, exact: bool) {
+    for bounds in cards {
+        let overlaps = |w: &Window| {
+            w.kind == Kind::Notification
+                && w.id == 0
+                && w.bounds.intersect(bounds).area() * 2 >= w.bounds.area().min(bounds.area())
+        };
+        if exact {
+            windows.retain(|w| !overlaps(w));
+        } else if windows.iter().any(overlaps) {
+            continue;
+        }
+        let index = windows.iter().take_while(|w| w.kind == Kind::Menu).count();
         windows.insert(
             index,
             Window {
@@ -535,6 +685,55 @@ impl Wheel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chromium_menu_excludes_shadow_and_clips_after_removing_insets() {
+        use image::{Rgba, RgbaImage};
+        for dpi in [96, 144, 192] {
+            let dp = |n| scale(n, dpi);
+            let mut image =
+                RgbaImage::from_pixel(dp(360) as u32, dp(390) as u32, Rgba([188, 188, 188, 255]));
+            let outer = Bounds::xywh(-dp(8), dp(12), dp(349), dp(395));
+            let inner = Bounds {
+                left: outer.left + dp(24),
+                top: outer.top + dp(12),
+                right: outer.right - dp(24),
+                bottom: outer.bottom - dp(36),
+            };
+            let menu = Menu {
+                bounds: outer,
+                dpi: Some(dpi),
+            };
+            let blank = Surface::from_image(&image).unwrap();
+            assert_eq!(menu.target(&blank), outer.intersect(blank.bounds()));
+            for y in inner.top..inner.bottom {
+                for x in inner.left..inner.right {
+                    image.put_pixel(x as u32, y as u32, Rgba([255; 4]));
+                }
+            }
+            let frozen = Surface::from_image(&image).unwrap();
+            assert_eq!(menu.target(&frozen), inner);
+        }
+    }
+
+    #[test]
+    fn exact_shell_toast_beats_approximation_and_background_but_not_menu() {
+        let desktop = Bounds::xywh(0, 0, 1920, 1080);
+        let menu = Bounds::xywh(1500, 770, 129, 130);
+        let card = Bounds::xywh(1540, 870, 364, 149);
+        let mut windows = vec![Window::menu(menu), Window::mock(desktop)];
+        add_cards(&mut windows, vec![card.offset(-2, 1)]);
+        add_shell_cards(&mut windows, vec![card.offset(-1, 0)], false);
+        add_shell_cards(&mut windows, vec![card], true);
+        assert_eq!(windows.len(), 3);
+        assert_eq!(windows[0].bounds, menu);
+        assert_eq!(windows[1].bounds, card);
+        let targets = Targets::default();
+        assert_eq!(
+            targets.levels(POINT { x: 1700, y: 905 }, &windows, desktop, desktop),
+            [card, desktop]
+        );
+    }
 
     #[test]
     fn notification_wins_over_inner_buttons_but_not_a_context_menu() {
