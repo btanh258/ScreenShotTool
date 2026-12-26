@@ -1,3 +1,4 @@
+mod toast_click;
 use super::native::*;
 use super::snap::{Menu, Targets, Wheel, Window, menu_bounds, surface_bounds, windows_on};
 use super::targets::Sample;
@@ -198,13 +199,13 @@ pub(crate) fn start(frame: Option<Frame>) -> Result<(), String> {
         _ => Frame::freeze()?,
     };
     let monitors = monitors_on(desktop);
-    let (estimates, pending_toasts) = super::shell_toasts::start(
+    let (estimates, pending_toasts, regions) = super::shell_toasts::start(
         desktop,
         monitors
             .iter()
             .map(|m| m.bounds.offset(desktop.left, desktop.top)),
     );
-    let shell_active = pending_toasts.is_some() || !estimates.is_empty();
+    let shell_active = !regions.is_empty();
     let mut windows = windows_on(desktop, menus, &frozen);
     for monitor in &monitors {
         let cards = super::notifications::cards(&frozen, monitor.bounds, monitor.dpi);
@@ -251,6 +252,12 @@ pub(crate) fn start(frame: Option<Frame>) -> Result<(), String> {
         overlay,
     )?;
     ACTIVE.set(window);
+    if shell_active && !toast_click::install(regions) {
+        unsafe { DestroyWindow(window) };
+        return Err(
+            "Không thể chặn thao tác mở thông báo. Hãy thử chụp lại khi thông báo đã ẩn.".into(),
+        );
+    }
     unsafe {
         if SetWindowPos(
             window,
@@ -308,6 +315,7 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_NCDESTROY => {
+            toast_click::remove();
             ACTIVE.set(null_mut());
             unsafe {
                 KillTimer(window, TIMER);
@@ -338,8 +346,16 @@ unsafe extern "system" fn window_proc(
             }
             0
         }
-        WM_LBUTTONDOWN => {
-            overlay.begin_press(lparam);
+        WM_LBUTTONDOWN | toast_click::DOWN => {
+            if message == toast_click::DOWN {
+                overlay.track_screen(POINT {
+                    x: wparam as i32,
+                    y: lparam as i32,
+                });
+                overlay.press_here();
+            } else {
+                overlay.begin_press(lparam);
+            }
             overlay.refresh(window);
             // Calling SetCapture twice on the same HWND can synchronously
             // send WM_CAPTURECHANGED and clear the press we just recorded.
@@ -348,8 +364,15 @@ unsafe extern "system" fn window_proc(
             }
             0
         }
-        WM_LBUTTONUP => {
-            overlay.track_mouse(lparam);
+        WM_LBUTTONUP | toast_click::UP => {
+            if message == toast_click::UP {
+                overlay.track_screen(POINT {
+                    x: wparam as i32,
+                    y: lparam as i32,
+                });
+            } else {
+                overlay.track_mouse(lparam);
+            }
             let selection = if overlay.press.is_some() {
                 overlay.selection()
             } else {
@@ -604,6 +627,10 @@ fn finish(window: HWND, selection: Bounds) {
 impl Overlay {
     fn begin_press(&mut self, lparam: LPARAM) {
         self.track_mouse(lparam);
+        self.press_here();
+    }
+
+    fn press_here(&mut self) {
         self.press = Some(Press {
             anchor: self.pointer,
             snapped: self.snap_target(),

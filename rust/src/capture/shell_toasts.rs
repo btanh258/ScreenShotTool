@@ -124,11 +124,12 @@ impl Pending {
 pub(super) fn start(
     desktop: Bounds,
     monitors: impl Iterator<Item = Bounds> + Clone,
-) -> (Vec<Bounds>, Option<Pending>) {
+) -> (Vec<Bounds>, Option<Pending>, Vec<Bounds>) {
     let hosts = hosts();
     if hosts.is_empty() {
-        return (vec![], None);
+        return (vec![], None, vec![]);
     }
+    let regions = hosts.iter().map(|h| h.rect).collect();
     let estimates = hosts
         .iter()
         .filter_map(|host| monitors.clone().find_map(|m| host.estimate(m)))
@@ -149,7 +150,11 @@ pub(super) fn start(
                 let _ = sender.send(cards);
             }
         });
-    (estimates, job.ok().map(|_| Pending { receiver, started }))
+    (
+        estimates,
+        job.ok().map(|_| Pending { receiver, started }),
+        regions,
+    )
 }
 
 fn read_cards(hosts: &[Host], desktop: Bounds) -> windows::core::Result<Vec<Bounds>> {
@@ -228,7 +233,7 @@ mod tests {
     #[ignore = "Requires an active Windows notification banner"]
     fn reads_live_shell_card_bounds_without_message_text() {
         let desktop = Bounds::xywh(0, 0, 1920, 1080);
-        let (estimates, pending) = start(desktop, std::iter::once(desktop));
+        let (estimates, pending, _) = start(desktop, std::iter::once(desktop));
         let pending = pending.expect("active toast host");
         let exact = pending
             .receiver
