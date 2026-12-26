@@ -110,20 +110,42 @@ fn check_release(window: HWND) -> Result<(), String> {
     release::validate_bytes(&data, release.size, &release.sha256)?;
     let current = std::env::current_exe().map_err(text)?;
     let stage = create_stage(parent(&current)?)?;
-    match prepare(&stage, &current, &release, &data) {
-        Ok(_) if unsafe { PostMessageW(window, WM_CLOSE, 0, 0) } != 0 => Ok(()),
-        Ok(mut helper) => {
-            let error = io::Error::last_os_error();
-            let _ = helper.kill();
-            let _ = helper.wait();
-            cleanup(&stage);
-            Err(error.to_string())
-        }
-        Err(error) => {
-            cleanup(&stage);
-            Err(error)
-        }
+    let result = prepare(&stage, &current, &release, &data)
+        .and_then(|mut helper| handoff(window, &stage, &mut helper));
+    if result.is_err() {
+        cleanup(&stage);
     }
+    result
+}
+
+fn handoff(window: HWND, stage: &Path, helper: &mut Child) -> Result<(), String> {
+    // Keep the tray alive until the helper has validated and opened this process.
+    let marker = stage.join("helper-pid");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let error = loop {
+        match helper.try_wait() {
+            Ok(Some(status)) => {
+                return Err(format!(
+                    "Trình cập nhật đã thoát trước khi sẵn sàng ({status}). Bản hiện tại vẫn đang chạy."
+                ));
+            }
+            Err(error) => break text(error),
+            Ok(None) => {}
+        }
+        if read_pid(&marker) == Some(helper.id()) {
+            if unsafe { PostMessageW(window, WM_CLOSE, 0, 0) } != 0 {
+                return Ok(());
+            }
+            break text(io::Error::last_os_error());
+        }
+        if Instant::now() >= deadline {
+            break "Trình cập nhật không phản hồi. Bản hiện tại vẫn đang chạy.".into();
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    };
+    let _ = helper.kill();
+    let _ = helper.wait();
+    Err(error)
 }
 
 fn confirm(message: &str) -> bool {
@@ -199,11 +221,14 @@ pub fn apply(parent_pid: u32) -> Result<(), String> {
     {
         return Err("Không tìm thấy tệp ứng dụng cần cập nhật.".into());
     }
+    let parent_process = open_matching_process(parent_pid, &target)?
+        .ok_or_else(|| "ScreenShotTool đã thoát trước khi xác nhận cập nhật.".to_owned())?;
     create_file(
         &stage.join("helper-pid"),
         std::process::id().to_string().as_bytes(),
     )?;
-    wait_for_process(parent_pid, &target, 20_000)?;
+    parent_process.wait(20_000)?;
+    drop(parent_process);
 
     let backup = stage.join("backup.exe");
     if let Err(error) = install(stage, name, &target, &backup, &manifest) {
@@ -345,7 +370,9 @@ pub fn ready() {
     let _ = std::thread::Builder::new()
         .name("screenshot-update-cleanup".into())
         .spawn(move || {
-            if wait_for_process(pid, &stage.join("helper.exe"), 35_000).is_ok()
+            if open_matching_process(pid, &stage.join("helper.exe"))
+                .and_then(|helper| helper.map_or(Ok(()), |process| process.wait(35_000)))
+                .is_ok()
                 && !stage.join("backup.exe").exists()
             {
                 cleanup(&stage);
@@ -360,7 +387,7 @@ pub fn ready() {
         });
 }
 
-fn wait_for_process(pid: u32, expected: &Path, timeout: u32) -> Result<(), String> {
+fn open_matching_process(pid: u32, expected: &Path) -> Result<Option<Process>, String> {
     if pid == 0 || pid == std::process::id() {
         return Err("Mã tiến trình cập nhật không hợp lệ.".into());
     }
@@ -368,35 +395,42 @@ fn wait_for_process(pid: u32, expected: &Path, timeout: u32) -> Result<(), Strin
     if handle.is_null() {
         let error = io::Error::last_os_error();
         return if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
-            Ok(())
+            Ok(None)
         } else {
             Err(text(error))
         };
     }
     let handle = Process(handle);
     if unsafe { WaitForSingleObject(handle.0, 0) } == WAIT_OBJECT_0 {
-        return Ok(());
+        return Ok(None);
     }
     let mut name = vec![0u16; 32768];
     let mut length = name.len() as u32;
     if unsafe { QueryFullProcessImageNameW(handle.0, 0, name.as_mut_ptr(), &mut length) } == 0 {
+        let error = io::Error::last_os_error();
         if unsafe { WaitForSingleObject(handle.0, 0) } == WAIT_OBJECT_0 {
-            return Ok(());
+            return Ok(None);
         }
-        return Err(text(io::Error::last_os_error()));
+        return Err(text(error));
     }
     let actual = PathBuf::from(OsString::from_wide(&name[..length as usize]));
     if fs::canonicalize(actual).map_err(text)? != fs::canonicalize(expected).map_err(text)? {
         return Err("Tiến trình cập nhật không khớp với ScreenShotTool.".into());
     }
-    match unsafe { WaitForSingleObject(handle.0, timeout) } {
-        WAIT_OBJECT_0 => Ok(()),
-        WAIT_TIMEOUT => Err("Tiến trình ScreenShotTool vẫn đang chạy.".into()),
-        _ => Err(text(io::Error::last_os_error())),
-    }
+    Ok(Some(handle))
 }
 
 struct Process(HANDLE);
+
+impl Process {
+    fn wait(&self, timeout: u32) -> Result<(), String> {
+        match unsafe { WaitForSingleObject(self.0, timeout) } {
+            WAIT_OBJECT_0 => Ok(()),
+            WAIT_TIMEOUT => Err("Tiến trình ScreenShotTool vẫn đang chạy.".into()),
+            _ => Err(text(io::Error::last_os_error())),
+        }
+    }
+}
 
 impl Drop for Process {
     fn drop(&mut self) {

@@ -1,12 +1,10 @@
 use super::native::*;
+use super::snap::{Targets, Wheel, Window, menu_bounds, surface_bounds, windows_on};
 use super::targets::Sample;
 use std::cell::Cell;
 use std::ptr::{null, null_mut};
 use std::sync::mpsc::{self, Receiver};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Dwm::{
-    DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
-};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetCapture, MOD_NOREPEAT, RegisterHotKey, ReleaseCapture, SetCapture,
@@ -41,9 +39,10 @@ struct Overlay {
     desktop: Bounds,
     frozen: Surface,
     monitors: Vec<Monitor>,
-    windows: Vec<Bounds>,
-    targets: Vec<Bounds>,
-    pending_targets: Option<Receiver<Vec<Bounds>>>,
+    windows: Vec<Window>,
+    targets: Targets,
+    wheel: Wheel,
+    pending_targets: Option<Receiver<Targets>>,
     theme: Theme,
     pointer: POINT,
     edge_pointer: POINT,
@@ -80,6 +79,7 @@ struct SelectionVisual {
 }
 
 pub(crate) struct Frame {
+    menus: Vec<Bounds>,
     desktop: Bounds,
     frozen: Surface,
 }
@@ -91,17 +91,36 @@ pub(crate) struct PopupImage {
 }
 
 impl PopupImage {
-    pub(crate) fn read(window: HWND) -> Option<Self> {
+    pub(crate) fn read_chain(root: HWND) -> Vec<Self> {
+        let owner = unsafe { GetWindowThreadProcessId(root, null_mut()) };
+        if owner == 0 {
+            return vec![];
+        }
+        let mut windows = super::snap::menu_windows();
+        if !windows.contains(&root) {
+            windows.push(root);
+        }
+        let mut budget = 2_000_000;
+        windows
+            .into_iter()
+            .filter(|&h| unsafe { GetWindowThreadProcessId(h, null_mut()) } == owner)
+            .take(12)
+            .filter_map(|h| Self::read(h, &mut budget))
+            .collect()
+    }
+
+    fn read(window: HWND, budget: &mut i64) -> Option<Self> {
         let mut rect = RECT::default();
         if unsafe { GetWindowRect(window, &mut rect) } == 0 {
             return None;
         }
         let desktop = desktop_bounds();
         let area = Bounds::from(rect).intersect(desktop);
-        if !(1..=2_000_000).contains(&area.area()) {
+        if !(1..=*budget).contains(&area.area()) {
             return None;
         }
         let pixels = Surface::frozen(area).ok()?;
+        *budget -= area.area();
         (unsafe { IsWindowVisible(window) } != 0).then_some(Self {
             desktop,
             area,
@@ -115,7 +134,7 @@ impl PopupImage {
         }
         let dest = surface_bounds(frame.desktop, self.area);
         unsafe {
-            BitBlt(
+            let restored = BitBlt(
                 frame.frozen.dc,
                 dest.left,
                 dest.top,
@@ -127,6 +146,9 @@ impl PopupImage {
                 SRCCOPY,
             );
             GdiFlush();
+            if restored != 0 && !frame.menus.contains(&dest) {
+                frame.menus.push(dest);
+            }
         }
     }
 }
@@ -146,7 +168,11 @@ impl Frame {
     pub(crate) fn freeze() -> Result<Self, String> {
         let desktop = desktop_bounds();
         let frozen = Surface::frozen(desktop)?;
-        Ok(Self { desktop, frozen })
+        Ok(Self {
+            desktop,
+            frozen,
+            menus: menu_bounds(desktop),
+        })
     }
 }
 
@@ -154,26 +180,35 @@ pub(crate) fn start(frame: Option<Frame>) -> Result<(), String> {
     if !ACTIVE.get().is_null() {
         return Ok(());
     }
-    let Frame { desktop, frozen } = match frame {
+    let Frame {
+        desktop,
+        frozen,
+        menus,
+    } = match frame {
         Some(frame) if frame.desktop == desktop_bounds() => frame,
         _ => Frame::freeze()?,
     };
+    let windows = windows_on(desktop, menus);
+    let owners = windows.clone();
     let (send, receive) = mpsc::channel();
     let sample = Sample::from_surface(&frozen);
     drop(
         std::thread::Builder::new()
             .name("screenshot-targets".into())
             .spawn(move || {
-                let _ = send.send(sample.find());
+                let mut targets = Targets::controls(desktop, &owners);
+                targets.add_edges(sample.find(), &owners);
+                let _ = send.send(targets);
             }),
     );
     let mut overlay = Overlay {
         desktop,
-        windows: windows_on(desktop),
+        windows,
         monitors: monitors_on(desktop),
         frozen,
         theme: Theme::active(),
-        targets: Vec::new(),
+        targets: Targets::default(),
+        wheel: Wheel::default(),
         pending_targets: Some(receive),
         pointer: POINT::default(),
         edge_pointer: POINT::default(),
@@ -264,6 +299,14 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEMOVE => {
             overlay.track_mouse(lparam);
             overlay.refresh(window);
+            0
+        }
+        WM_MOUSEWHEEL => {
+            if overlay.press.is_none() {
+                overlay.track_screen(mouse_point(lparam));
+                overlay.scroll((wparam >> 16) as i16 as i32);
+                overlay.refresh(window);
+            }
             0
         }
         WM_LBUTTONDOWN => {
@@ -538,6 +581,7 @@ impl Overlay {
             x: x.clamp(0, self.frozen.width - 1),
             y: y.clamp(0, self.frozen.height - 1),
         };
+        self.wheel.moved(self.pointer);
         self.edge_pointer = POINT {
             x: x.clamp(0, self.frozen.width),
             y: y.clamp(0, self.frozen.height),
@@ -548,24 +592,30 @@ impl Overlay {
         }
     }
 
-    fn window_target(&self) -> Option<Bounds> {
+    fn front(&self) -> Option<Window> {
         self.windows
             .iter()
             .copied()
-            .find(|window| window.contains(self.pointer))
+            .find(|window| window.bounds.contains(self.pointer))
+    }
+
+    fn window_target(&self) -> Option<Bounds> {
+        self.front().map(|w| w.bounds)
     }
 
     fn snap_target(&self) -> Option<Bounds> {
-        let window = self.window_target();
-        self.targets
-            .iter()
-            .copied()
-            .filter(|target| {
-                target.contains(self.pointer)
-                    && window.is_none_or(|window| target.area() < window.area())
-            })
-            .min_by_key(|target| target.area())
-            .or(window)
+        self.wheel
+            .selected()
+            .or_else(|| self.targets.pick(self.pointer, self.front()))
+    }
+
+    fn scroll(&mut self, delta: i32) {
+        let at = self.pointer;
+        let monitor = self.monitor().bounds;
+        self.wheel.turn(delta, at, || {
+            self.targets
+                .levels(at, &self.windows, monitor, self.frozen.bounds())
+        });
     }
 
     fn selection(&self) -> Option<Bounds> {
@@ -755,7 +805,7 @@ impl Overlay {
         label(
             dc,
             Bounds::xywh(x + d(14), y + d(8), width - d(28), d(24)),
-            "Kéo để chọn vùng hoặc bấm để chụp",
+            "Bấm để chụp · Kéo để chọn vùng",
             d(15),
             true,
             self.theme.text,
@@ -764,7 +814,7 @@ impl Overlay {
         label(
             dc,
             Bounds::xywh(x + d(14), y + d(34), width - d(28), d(21)),
-            "Space  Cửa sổ   ·   Enter  Toàn desktop   ·   Esc  Hủy",
+            "Cuộn đổi vùng   ·   Space cửa sổ   ·   Enter toàn màn hình   ·   Esc hủy",
             d(12),
             false,
             self.theme.muted,
@@ -881,7 +931,7 @@ impl Overlay {
 
 fn layout_hint(monitor: Monitor) -> Option<Plate> {
     let d = |value| scale(value, monitor.dpi);
-    let width = d(376).min(monitor.bounds.width() - d(20));
+    let width = d(452).min(monitor.bounds.width() - d(20));
     if width < d(180) || monitor.bounds.height() < d(90) {
         return None;
     }
@@ -999,63 +1049,6 @@ unsafe extern "system" fn enum_monitor(
     1
 }
 
-fn windows_on(desktop: Bounds) -> Vec<Bounds> {
-    let mut windows = Vec::<Bounds>::new();
-    unsafe {
-        EnumWindows(
-            Some(enum_window),
-            (&mut windows as *mut Vec<Bounds>) as isize,
-        )
-    };
-    windows
-        .into_iter()
-        .map(|window| surface_bounds(desktop, window))
-        .filter(|window| window.width() > 40 && window.height() > 40)
-        .collect()
-}
-
-fn surface_bounds(desktop: Bounds, screen_bounds: Bounds) -> Bounds {
-    screen_bounds
-        .intersect(desktop)
-        .offset(-desktop.left, -desktop.top)
-}
-
-unsafe extern "system" fn enum_window(window: HWND, context: LPARAM) -> i32 {
-    unsafe {
-        if IsWindowVisible(window) == 0
-            || IsIconic(window) != 0
-            || GetWindowTextLengthW(window) == 0
-            || window == GetShellWindow()
-        {
-            return 1;
-        }
-        let mut cloaked = 0u32;
-        if DwmGetWindowAttribute(
-            window,
-            DWMWA_CLOAKED as u32,
-            (&mut cloaked as *mut u32).cast(),
-            size_of::<u32>() as u32,
-        ) >= 0
-            && cloaked != 0
-        {
-            return 1;
-        }
-        let mut rect = RECT::default();
-        if DwmGetWindowAttribute(
-            window,
-            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
-            (&mut rect as *mut RECT).cast(),
-            size_of::<RECT>() as u32,
-        ) < 0
-            && GetWindowRect(window, &mut rect) == 0
-        {
-            return 1;
-        }
-        (&mut *(context as *mut Vec<Bounds>)).push(rect.into());
-    }
-    1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1081,8 +1074,12 @@ mod tests {
             desktop,
             frozen: Surface::from_image(&pixels).unwrap(),
             monitors,
-            windows: vec![surface_bounds(desktop, Bounds::xywh(-175, -95, 90, 80))],
-            targets: Vec::new(),
+            windows: vec![Window::mock(surface_bounds(
+                desktop,
+                Bounds::xywh(-175, -95, 90, 80),
+            ))],
+            targets: Targets::default(),
+            wheel: Wheel::default(),
             pending_targets: None,
             theme: Theme {
                 window: 0,
@@ -1116,6 +1113,7 @@ mod tests {
             pixels: Surface::from_image(&menu).unwrap(),
         };
         let mut frame = Frame {
+            menus: Vec::new(),
             desktop,
             frozen: Surface::from_image(&background).unwrap(),
         };
@@ -1125,6 +1123,7 @@ mod tests {
         let mut expected = background;
         image::imageops::replace(&mut expected, &menu, 2, 3);
         assert_eq!(frame.frozen.crop(frame.frozen.bounds()), expected);
+        assert_eq!(frame.menus, vec![Bounds::xywh(2, 3, 6, 4)]);
     }
 
     #[test]
@@ -1202,7 +1201,7 @@ mod tests {
             &full,
             "smart target arrival",
             |overlay| {
-                overlay.targets = vec![Bounds::xywh(10, 10, 52, 53)];
+                overlay.targets.edges = vec![Bounds::xywh(10, 10, 52, 53)];
             },
         );
         check_paint(

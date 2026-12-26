@@ -3,6 +3,7 @@ mod native;
 mod overlay;
 pub(crate) mod placement;
 mod results;
+mod snap;
 mod targets;
 
 pub(crate) use overlay::{Frame, PopupImage, start};

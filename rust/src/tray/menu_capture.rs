@@ -25,7 +25,8 @@ thread_local! {
     static ALT_HOOK: Cell<HHOOK> = const { Cell::new(null_mut()) };
     static POPUP: Cell<HWND> = const { Cell::new(null_mut()) };
     static PENDING: RefCell<Option<(Instant, Frame)>> = const { RefCell::new(None) };
-    static PREVIEW: Cell<Option<PopupImage>> = const { Cell::new(None) };
+    static PREVIEW: Cell<Vec<PopupImage>> = const { Cell::new(Vec::new()) };
+    static ELEVATED: Cell<bool> = const { Cell::new(false) };
     static CLOSED: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
@@ -35,6 +36,7 @@ pub(super) fn configure(enabled: bool) {
         unsafe { UnhookWinEvent(events) };
     }
     POPUP.set(null_mut());
+    ELEVATED.set(false);
     clear_popup();
     drop(take());
     if enabled {
@@ -69,24 +71,31 @@ unsafe extern "system" fn popup_event(
         if unsafe { IsWindowVisible(POPUP.get()) } == 0 {
             clear_popup();
             POPUP.set(popup);
-            if elevated_owner(popup) && DELAY.with_borrow(Option::is_none) {
-                unsafe { SetTimer(WINDOW.get(), POPUP_TIMER, MENU_ANIMATION_MS, None) };
-            }
+            ELEVATED.set(elevated_owner(popup));
+        }
+        if ELEVATED.get() && DELAY.with_borrow(Option::is_none) {
+            unsafe { SetTimer(WINDOW.get(), POPUP_TIMER, MENU_ANIMATION_MS, None) };
         }
         if ALT_HOOK.get().is_null() {
             ALT_HOOK.set(unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(alt), module(), 0) });
         }
     } else if POPUP.get() == popup {
         POPUP.set(null_mut());
+        ELEVATED.set(false);
         unsafe { KillTimer(WINDOW.get(), POPUP_TIMER) };
-        if let Some(image) = PREVIEW.take()
+        let images = PREVIEW.take();
+        if !images.is_empty()
             && PENDING.with_borrow(Option::is_none)
             && unsafe { SetTimer(WINDOW.get(), POPUP_TIMER, CHORD_MS, None) } != 0
         {
-            PREVIEW.set(Some(image));
+            PREVIEW.set(images);
             CLOSED.set(Some(Instant::now()));
         }
         unhook_if_idle();
+    } else if ELEVATED.get() {
+        // During Alt dismissal, child menus close just before the parent.
+        // Refresh only if the root is still open after the animation.
+        unsafe { SetTimer(WINDOW.get(), POPUP_TIMER, MENU_ANIMATION_MS, None) };
     }
 }
 
@@ -125,7 +134,7 @@ fn elevated_owner(popup: HWND) -> bool {
 
 pub(super) fn clear_popup() {
     unsafe { KillTimer(WINDOW.get(), POPUP_TIMER) };
-    PREVIEW.set(None);
+    PREVIEW.set(Vec::new());
     CLOSED.set(None);
     unhook_if_idle();
 }
@@ -143,7 +152,7 @@ pub(super) fn popup_tick() {
     }
     clear_popup();
     if unsafe { IsWindowVisible(popup) } != 0 && DELAY.with_borrow(Option::is_none) {
-        PREVIEW.set(PopupImage::read(popup));
+        PREVIEW.set(PopupImage::read_chain(popup));
     }
 }
 
@@ -155,14 +164,16 @@ pub(super) fn hotkey_frame() -> Option<Frame> {
     if frame.is_some() {
         return frame;
     }
-    let popup = popup?;
-    if closed.is_some_and(|t| t.elapsed().as_millis() >= u128::from(CHORD_MS))
+    if popup.is_empty()
+        || closed.is_some_and(|t| t.elapsed().as_millis() >= u128::from(CHORD_MS))
         || unsafe { IsWindowVisible(POPUP.get()) } != 0
     {
         return None;
     }
     let mut current = Frame::freeze().ok()?;
-    popup.restore(&mut current);
+    for image in popup {
+        image.restore(&mut current);
+    }
     Some(current)
 }
 

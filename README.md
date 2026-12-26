@@ -6,7 +6,11 @@
 
 Để cập nhật, nhấp chuột phải vào biểu tượng ScreenShotTool trong khay hệ thống, chọn **Kiểm tra cập nhật** rồi đồng ý tải và khởi động lại. Riêng v1.6.0 cần cập nhật lên v1.6.1 trước, sau đó chọn **Kiểm tra cập nhật** lần nữa để lên bản mới nhất.
 
-Để cài mới, tải và chạy [ScreenShotTool.exe](https://github.com/btanh258/ScreenShotTool/releases/latest/download/ScreenShotTool.exe). Nhấn **Alt+X** hoặc chọn **Chụp màn hình** từ biểu tượng trong khay hệ thống. Kéo để chọn vùng chụp, nhấn **Space** để chụp cửa sổ hoặc **Enter** để chụp toàn bộ màn hình.
+Để cài mới, tải và chạy [ScreenShotTool.exe](https://github.com/btanh258/ScreenShotTool/releases/latest/download/ScreenShotTool.exe). Nhấn **Alt+X** hoặc chọn **Chụp màn hình** từ biểu tượng trong khay hệ thống.
+
+- Rê chuột để xem khung chọn, nhấp chuột trái để chụp hoặc kéo để tự chọn vùng.
+- Cuộn xuống để mở rộng vùng chọn, cuộn lên để thu lại. Chẳng hạn, từ một nút bạn có thể chọn cả bảng chứa nút rồi đến cửa sổ. Với menu con, cuộn xuống để lấy cả cụm menu.
+- Nhấn **Space** để chụp cửa sổ hoặc menu dưới con trỏ, **Enter** để chụp toàn bộ màn hình và **Esc** để hủy.
 
 Trong menu khay hệ thống, mở **Vị trí thông báo** và tắt công tắc **Hiện thông báo sau khi chụp** để ẩn cửa sổ xem trước. Các vị trí sẽ mờ đi và dấu chọn vẫn đánh dấu vị trí đã lưu. Ảnh vẫn được sao chép vào clipboard và lưu trong **Ảnh gần đây**. Ứng dụng nhớ lựa chọn này sau khi khởi động lại. Nếu cả sao chép và lưu đều thất bại, trình chỉnh sửa sẽ mở để bạn có thể lưu ảnh thủ công.
 

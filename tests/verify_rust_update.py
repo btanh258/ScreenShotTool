@@ -4,6 +4,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -117,8 +118,15 @@ def verify_update(binary, rollback=False):
 
         with isolated_job() as job, launch(job, target, env) as (_, running_pid):
             wait_for(lambda: tray_window(running_pid), "the original tray")
+            if not rollback:
+                # A helper that cannot verify the caller must never ask the app to close.
+                with launch(job, helper, env, "--apply-update", str(os.getpid())) as (process, _):
+                    assert win32event.WaitForSingleObject(process, 8_000) == win32event.WAIT_OBJECT_0
+                    assert win32process.GetExitCodeProcess(process) != 0
+                assert not (stage / "helper-pid").exists(), "invalid parent acknowledged"
+                assert tray_window(running_pid) and target.read_bytes() == original
             with launch(job, helper, env, "--apply-update", str(running_pid)) as (process, _):
-                wait_for((stage / "helper-pid").is_file, "the update helper")
+                wait_for((stage / "helper-pid").is_file, "the verified update helper")
                 win32gui.PostMessage(tray_window(running_pid), win32con.WM_CLOSE, 0, 0)
                 if win32event.WaitForSingleObject(process, 40_000) != win32event.WAIT_OBJECT_0:
                     raise TimeoutError("The update helper did not exit.")
