@@ -11,6 +11,7 @@ use windows_sys::core::w;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Menu,
+    Notification,
     Floating,
     Tray,
     Window,
@@ -133,6 +134,44 @@ pub(super) fn windows_on(desktop: Bounds, menus: Vec<Bounds>) -> Vec<Window> {
     windows
 }
 
+// Pixel evidence also works after a notification host has been dismissed.
+// Preserve the order of real menus, the tray, and smaller overlapping popups.
+pub(super) fn add_cards(windows: &mut Vec<Window>, cards: Vec<Bounds>) {
+    for bounds in cards {
+        let index = windows
+            .iter()
+            .position(|w| {
+                !matches!(w.kind, Kind::Menu | Kind::Tray)
+                    && w.bounds.intersect(bounds).area() > 0
+                    && (w.kind == Kind::Window || w.bounds.intersect(bounds) == bounds)
+            })
+            .unwrap_or(windows.len());
+        if windows
+            .get(index)
+            .is_some_and(|w| w.kind == Kind::Notification && w.bounds == bounds)
+        {
+            continue;
+        }
+        windows.insert(
+            index,
+            Window {
+                bounds,
+                id: 0,
+                kind: Kind::Notification,
+            },
+        );
+    }
+}
+
+fn banner(style: u32, ex: u32, rect: Bounds, dpi: u32) -> bool {
+    let dp = |n| super::native::scale(n, dpi);
+    style & (WS_POPUP | WS_CAPTION | WS_CHILD) == WS_POPUP
+        && ex & WS_EX_TOPMOST != 0
+        && ex & (WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOOLWINDOW) != 0
+        && (dp(132)..=dp(720)).contains(&rect.width())
+        && (dp(32)..=dp(540)).contains(&rect.height())
+}
+
 unsafe extern "system" fn enum_window(hwnd: HWND, context: LPARAM) -> i32 {
     let (desktop, windows) = unsafe { &mut *(context as *mut (Bounds, &mut Vec<Window>)) };
     if windows.len() >= 192 {
@@ -157,6 +196,7 @@ unsafe extern "system" fn enum_window(hwnd: HWND, context: LPARAM) -> i32 {
         | "ScreenShotTool.CaptureOverlay" => return 1,
         "#32768" => return 1, // already captured alongside the pixels
         "TopLevelWindowForOverflowXamlIsland" | "NotifyIconOverflowWindow" => Kind::Tray,
+        "ScreenShotTool.CaptureToast" => Kind::Notification,
         "ComboLBox"
         | "tooltips_class32"
         | "SysMonthCal32"
@@ -167,15 +207,20 @@ unsafe extern "system" fn enum_window(hwnd: HWND, context: LPARAM) -> i32 {
         | "Qt5QWindowPopupDropShadow" => Kind::Floating,
         _ => {
             let ex = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
-            if ex & WS_EX_TRANSPARENT != 0 {
-                return 1;
-            }
-            if forms_dropdown(
-                &class,
-                unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32,
-                ex,
-            ) {
+            let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+            if forms_dropdown(&class, style, ex) {
                 Kind::Menu
+            } else if ex & WS_EX_TOPMOST != 0
+                && banner(
+                    style,
+                    ex,
+                    rect,
+                    unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(hwnd) }.max(96),
+                )
+            {
+                Kind::Notification
+            } else if ex & WS_EX_TRANSPARENT != 0 {
+                return 1;
             } else if ex & WS_EX_TOOLWINDOW != 0
                 && ex & WS_EX_TOPMOST != 0
                 && !matches!(class.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
@@ -394,7 +439,7 @@ impl Targets {
                 }) {
                     push(parent.bounds);
                 }
-            } else if w.kind == Kind::Floating
+            } else if matches!(w.kind, Kind::Floating | Kind::Notification)
                 && let Some(parent) = windows.iter().find(|v| {
                     v.kind == Kind::Window
                         && v.bounds.contains(at)
@@ -490,6 +535,37 @@ impl Wheel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notification_wins_over_inner_buttons_but_not_a_context_menu() {
+        let desktop = Bounds::xywh(0, 0, 1920, 1080);
+        let card = Bounds::xywh(1544, 850, 364, 149);
+        let icon = Bounds::xywh(1560, 890, 48, 48);
+        let menu = Bounds::xywh(1740, 784, 163, 125);
+        let mut windows = vec![Window::menu(menu), Window::mock(desktop)];
+        add_cards(&mut windows, vec![card]);
+        let targets = Targets {
+            edges: vec![icon],
+            children: vec![],
+        };
+        let p = POINT { x: 1580, y: 906 };
+        assert_eq!(
+            targets.levels(p, &windows, desktop, desktop),
+            [card, desktop]
+        );
+        let over = POINT { x: 1790, y: 890 };
+        assert_eq!(targets.levels(over, &windows, desktop, desktop)[0], menu);
+    }
+
+    #[test]
+    fn click_through_banner_but_not_a_fullscreen_layer_or_normal_dialog() {
+        let rect = Bounds::xywh(-350, 40, 336, 112);
+        let ex = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
+        assert!(banner(WS_POPUP, ex, rect, 96));
+        assert!(!banner(WS_POPUP | WS_CAPTION, ex, rect, 96));
+        assert!(!banner(WS_POPUP, ex, Bounds::xywh(0, 0, 1920, 1080), 96));
+        assert!(!banner(WS_POPUP, WS_EX_LAYERED, rect, 96));
+    }
 
     #[test]
     fn winforms_dropdown_is_not_an_ordinary_form_or_child() {

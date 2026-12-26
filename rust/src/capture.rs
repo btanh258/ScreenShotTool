@@ -1,5 +1,6 @@
 mod clipboard;
 mod native;
+mod notifications;
 mod overlay;
 pub(crate) mod placement;
 mod results;

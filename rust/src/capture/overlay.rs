@@ -192,7 +192,12 @@ pub(crate) fn start(frame: Option<Frame>) -> Result<(), String> {
         Some(frame) if frame.desktop == desktop_bounds() => frame,
         _ => Frame::freeze()?,
     };
-    let windows = windows_on(desktop, menus);
+    let monitors = monitors_on(desktop);
+    let mut windows = windows_on(desktop, menus);
+    for monitor in &monitors {
+        let cards = super::notifications::cards(&frozen, monitor.bounds, monitor.dpi);
+        super::snap::add_cards(&mut windows, cards);
+    }
     let owners = windows.clone();
     let (send, receive) = mpsc::channel();
     let sample = Sample::from_surface(&frozen);
@@ -208,7 +213,7 @@ pub(crate) fn start(frame: Option<Frame>) -> Result<(), String> {
     let mut overlay = Overlay {
         desktop,
         windows,
-        monitors: monitors_on(desktop),
+        monitors,
         frozen,
         theme: Theme::active(),
         targets: Targets::default(),
