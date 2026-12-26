@@ -41,6 +41,7 @@ const CANCEL_KEY: i32 = 2;
 const CAPTURE_TIMER: usize = 1;
 const NOTIFICATION_TIMER: usize = 2;
 const MENU_FRAME_TIMER: usize = 3;
+const POPUP_TIMER: usize = 4;
 
 struct Delay {
     deadline: Instant,
@@ -314,10 +315,10 @@ fn start_capture(hwnd: HWND, frame: Option<capture::Frame>) {
 }
 
 fn capture_hotkey(hwnd: HWND) {
-    let frame = menu_capture::take();
     if DELAY.with_borrow(Option::is_some) {
         return;
     }
+    let frame = menu_capture::hotkey_frame();
     if IN_MENU.get() {
         // TrackPopupMenu runs a nested message loop. Freeze before ending it,
         // then let the loop unwind before the overlay takes mouse capture.
@@ -489,6 +490,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, command: u32, w: WPARAM, l: LP
         WM_TIMER if w == CAPTURE_TIMER => capture_tick(hwnd),
         WM_TIMER if w == NOTIFICATION_TIMER => retry_icon(hwnd),
         WM_TIMER if w == MENU_FRAME_TIMER => menu_capture::expire(),
+        WM_TIMER if w == POPUP_TIMER => menu_capture::popup_tick(),
+        WM_DISPLAYCHANGE => menu_capture::clear_popup(),
         ALT_RELEASED => drop(menu_capture::take()),
         WM_HOTKEY if w == CAPTURE_KEY as usize => capture_hotkey(hwnd),
         WM_HOTKEY if w == CANCEL_KEY as usize => finish_delay(hwnd),

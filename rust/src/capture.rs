@@ -5,7 +5,7 @@ pub(crate) mod placement;
 mod results;
 mod targets;
 
-pub(crate) use overlay::{Frame, start};
+pub(crate) use overlay::{Frame, PopupImage, start};
 pub(crate) use results::{reposition, set_toast_enabled, toast_enabled};
 
 use image::RgbaImage;

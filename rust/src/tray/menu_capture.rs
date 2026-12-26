@@ -1,22 +1,32 @@
 //! A native popup consumes Alt and closes before RegisterHotKey delivers Alt+X.
 //! Watch for Alt only while a popup is visible or its chord is still pending.
-use super::{ALT_RELEASED, DELAY, MENU_FRAME_TIMER, WINDOW, module};
-use crate::capture::Frame;
+use super::{ALT_RELEASED, DELAY, MENU_FRAME_TIMER, POPUP_TIMER, WINDOW, module};
+use crate::capture::{Frame, PopupImage};
 use std::cell::{Cell, RefCell};
 use std::ptr::null_mut;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LMENU, VK_MENU, VK_RMENU};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const LIFETIME: Duration = Duration::from_secs(2);
+const MENU_ANIMATION_MS: u32 = 150;
+const CHORD_MS: u32 = 500;
 
 thread_local! {
     static EVENTS: Cell<HWINEVENTHOOK> = const { Cell::new(null_mut()) };
     static ALT_HOOK: Cell<HHOOK> = const { Cell::new(null_mut()) };
     static POPUP: Cell<HWND> = const { Cell::new(null_mut()) };
     static PENDING: RefCell<Option<(Instant, Frame)>> = const { RefCell::new(None) };
+    static PREVIEW: Cell<Option<PopupImage>> = const { Cell::new(None) };
+    static CLOSED: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 pub(super) fn configure(enabled: bool) {
@@ -25,6 +35,7 @@ pub(super) fn configure(enabled: bool) {
         unsafe { UnhookWinEvent(events) };
     }
     POPUP.set(null_mut());
+    clear_popup();
     drop(take());
     if enabled {
         EVENTS.set(unsafe {
@@ -56,19 +67,107 @@ unsafe extern "system" fn popup_event(
     if event == EVENT_SYSTEM_MENUPOPUPSTART {
         // Keep the root popup when a submenu opens and closes.
         if unsafe { IsWindowVisible(POPUP.get()) } == 0 {
+            clear_popup();
             POPUP.set(popup);
+            if elevated_owner(popup) && DELAY.with_borrow(Option::is_none) {
+                unsafe { SetTimer(WINDOW.get(), POPUP_TIMER, MENU_ANIMATION_MS, None) };
+            }
         }
         if ALT_HOOK.get().is_null() {
             ALT_HOOK.set(unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(alt), module(), 0) });
         }
     } else if POPUP.get() == popup {
         POPUP.set(null_mut());
+        unsafe { KillTimer(WINDOW.get(), POPUP_TIMER) };
+        if let Some(image) = PREVIEW.take()
+            && PENDING.with_borrow(Option::is_none)
+            && unsafe { SetTimer(WINDOW.get(), POPUP_TIMER, CHORD_MS, None) } != 0
+        {
+            PREVIEW.set(Some(image));
+            CLOSED.set(Some(Instant::now()));
+        }
         unhook_if_idle();
     }
 }
 
+// A normal process may never receive the Alt hook for an elevated menu.
+// Query only elevation, and keep just the visible menu rectangle in memory.
+fn elevated_owner(popup: HWND) -> bool {
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(popup, &mut pid);
+        if pid == 0 || pid == GetCurrentProcessId() {
+            return false;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        let mut token = null_mut();
+        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
+        CloseHandle(process);
+        if opened == 0 {
+            return false;
+        }
+        let mut info = TOKEN_ELEVATION::default();
+        let mut length = 0;
+        let read = GetTokenInformation(
+            token,
+            TokenElevation,
+            (&mut info as *mut TOKEN_ELEVATION).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut length,
+        );
+        CloseHandle(token);
+        read != 0 && info.TokenIsElevated != 0
+    }
+}
+
+pub(super) fn clear_popup() {
+    unsafe { KillTimer(WINDOW.get(), POPUP_TIMER) };
+    PREVIEW.set(None);
+    CLOSED.set(None);
+    unhook_if_idle();
+}
+
+pub(super) fn popup_tick() {
+    let popup = POPUP.get();
+    if popup.is_null() {
+        if CLOSED
+            .get()
+            .is_none_or(|t| t.elapsed().as_millis() >= u128::from(CHORD_MS))
+        {
+            clear_popup();
+        }
+        return;
+    }
+    clear_popup();
+    if unsafe { IsWindowVisible(popup) } != 0 && DELAY.with_borrow(Option::is_none) {
+        PREVIEW.set(PopupImage::read(popup));
+    }
+}
+
+pub(super) fn hotkey_frame() -> Option<Frame> {
+    let frame = take();
+    let popup = PREVIEW.take();
+    let closed = CLOSED.take();
+    clear_popup();
+    if frame.is_some() {
+        return frame;
+    }
+    let popup = popup?;
+    if closed.is_some_and(|t| t.elapsed().as_millis() >= u128::from(CHORD_MS))
+        || unsafe { IsWindowVisible(POPUP.get()) } != 0
+    {
+        return None;
+    }
+    let mut current = Frame::freeze().ok()?;
+    popup.restore(&mut current);
+    Some(current)
+}
+
 fn unhook_if_idle() {
-    if POPUP.get().is_null() && PENDING.with_borrow(Option::is_none) {
+    if POPUP.get().is_null() && CLOSED.get().is_none() && PENDING.with_borrow(Option::is_none) {
         let hook = ALT_HOOK.replace(null_mut());
         if !hook.is_null() {
             unsafe { UnhookWindowsHookEx(hook) };
@@ -84,6 +183,8 @@ unsafe extern "system" fn alt(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         )
     {
         match w as u32 {
+            // If Alt is pressed *after* dismissal, this is a new shortcut.
+            WM_KEYDOWN | WM_SYSKEYDOWN if CLOSED.get().is_some() => clear_popup(),
             WM_KEYDOWN | WM_SYSKEYDOWN
                 if unsafe { IsWindowVisible(POPUP.get()) } != 0
                     && PENDING.with_borrow(Option::is_none)

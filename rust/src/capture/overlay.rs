@@ -84,6 +84,53 @@ pub(crate) struct Frame {
     frozen: Surface,
 }
 
+pub(crate) struct PopupImage {
+    desktop: Bounds,
+    area: Bounds,
+    pixels: Surface,
+}
+
+impl PopupImage {
+    pub(crate) fn read(window: HWND) -> Option<Self> {
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(window, &mut rect) } == 0 {
+            return None;
+        }
+        let desktop = desktop_bounds();
+        let area = Bounds::from(rect).intersect(desktop);
+        if !(1..=2_000_000).contains(&area.area()) {
+            return None;
+        }
+        let pixels = Surface::frozen(area).ok()?;
+        (unsafe { IsWindowVisible(window) } != 0).then_some(Self {
+            desktop,
+            area,
+            pixels,
+        })
+    }
+
+    pub(crate) fn restore(self, frame: &mut Frame) {
+        if frame.desktop != self.desktop {
+            return;
+        }
+        let dest = surface_bounds(frame.desktop, self.area);
+        unsafe {
+            BitBlt(
+                frame.frozen.dc,
+                dest.left,
+                dest.top,
+                dest.width(),
+                dest.height(),
+                self.pixels.dc,
+                0,
+                0,
+                SRCCOPY,
+            );
+            GdiFlush();
+        }
+    }
+}
+
 fn desktop_bounds() -> Bounds {
     unsafe {
         Bounds::xywh(
@@ -1055,6 +1102,29 @@ mod tests {
 
     fn mouse_message(x: i16, y: i16) -> LPARAM {
         (u32::from(x as u16) | (u32::from(y as u16) << 16)) as LPARAM
+    }
+
+    #[test]
+    fn popup_restores_only_its_screen_area_on_a_negative_origin_desktop() {
+        let desktop = Bounds::xywh(-20, -30, 12, 10);
+        let area = Bounds::xywh(-18, -27, 6, 4);
+        let background = RgbaImage::from_pixel(12, 10, Rgba([15, 38, 50, 255]));
+        let menu = RgbaImage::from_pixel(6, 4, Rgba([207, 220, 240, 255]));
+        let popup = |desktop| PopupImage {
+            desktop,
+            area,
+            pixels: Surface::from_image(&menu).unwrap(),
+        };
+        let mut frame = Frame {
+            desktop,
+            frozen: Surface::from_image(&background).unwrap(),
+        };
+        popup(desktop.offset(1, 0)).restore(&mut frame);
+        assert_eq!(frame.frozen.crop(frame.frozen.bounds()), background);
+        popup(desktop).restore(&mut frame);
+        let mut expected = background;
+        image::imageops::replace(&mut expected, &menu, 2, 3);
+        assert_eq!(frame.frozen.crop(frame.frozen.bounds()), expected);
     }
 
     #[test]
