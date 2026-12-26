@@ -492,7 +492,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, command: u32, w: WPARAM, l: LP
         WM_TIMER if w == MENU_FRAME_TIMER => menu_capture::expire(),
         WM_TIMER if w == POPUP_TIMER => menu_capture::popup_tick(),
         WM_DISPLAYCHANGE => menu_capture::clear_popup(),
-        ALT_RELEASED => drop(menu_capture::take()),
+        ALT_RELEASED => menu_capture::released(),
         WM_HOTKEY if w == CAPTURE_KEY as usize => capture_hotkey(hwnd),
         WM_HOTKEY if w == CANCEL_KEY as usize => finish_delay(hwnd),
         WM_DESTROY => {

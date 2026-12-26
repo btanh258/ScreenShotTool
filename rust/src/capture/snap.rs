@@ -47,9 +47,40 @@ pub(super) fn surface_bounds(desktop: Bounds, screen_bounds: Bounds) -> Bounds {
         .offset(-desktop.left, -desktop.top)
 }
 
+// WinForms ToolStripDropDown (e.g. AdGuard) is a topmost popup with
+// CS_SAVEBITS, not a native #32768 menu. The suffix varies per process.
+fn forms_dropdown(class: &str, style: u32, ex: u32) -> bool {
+    class.starts_with("WindowsForms")
+        && (class.contains(".Window.20808.") || class.contains(".Window.808."))
+        && style & (WS_POPUP | WS_CHILD | WS_CAPTION) == WS_POPUP
+        && ex & WS_EX_TOPMOST != 0
+}
+
+pub(crate) fn is_popup(hwnd: HWND) -> bool {
+    let mut name = [0u16; 96];
+    let n = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32) } as usize;
+    if name[0] == b'#' as u16 {
+        return name[..n].iter().copied().eq("#32768".encode_utf16());
+    }
+    if name[0] != b'W' as u16
+        || !name[..n]
+            .iter()
+            .copied()
+            .take(12)
+            .eq("WindowsForms".encode_utf16())
+    {
+        return false;
+    }
+    forms_dropdown(
+        &String::from_utf16_lossy(&name[..n]),
+        unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32,
+        unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32,
+    )
+}
+
 // The shell can destroy the menu chain before WM_HOTKEY reaches us.
 // Capture only its geometry here, not the whole window tree in the Alt hook.
-pub(super) fn menu_windows() -> Vec<HWND> {
+pub(crate) fn menu_windows() -> Vec<HWND> {
     let mut found = Vec::new();
     let mut last = std::ptr::null_mut();
     for _ in 0..32 {
@@ -66,8 +97,12 @@ pub(super) fn menu_windows() -> Vec<HWND> {
     found
 }
 
-pub(super) fn menu_bounds(desktop: Bounds) -> Vec<Bounds> {
-    menu_windows()
+pub(super) fn menu_bounds(desktop: Bounds, popup: HWND) -> Vec<Bounds> {
+    let mut menus = menu_windows();
+    if !popup.is_null() && !menus.contains(&popup) && is_popup(popup) {
+        menus.push(popup);
+    }
+    menus
         .into_iter()
         .filter_map(visible_rect)
         .map(|r| surface_bounds(desktop, r))
@@ -135,7 +170,13 @@ unsafe extern "system" fn enum_window(hwnd: HWND, context: LPARAM) -> i32 {
             if ex & WS_EX_TRANSPARENT != 0 {
                 return 1;
             }
-            if ex & WS_EX_TOOLWINDOW != 0
+            if forms_dropdown(
+                &class,
+                unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32,
+                ex,
+            ) {
+                Kind::Menu
+            } else if ex & WS_EX_TOOLWINDOW != 0
                 && ex & WS_EX_TOPMOST != 0
                 && !matches!(class.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
                 && rect.area() < desktop.area() / 2
@@ -175,7 +216,12 @@ unsafe extern "system" fn enum_window(hwnd: HWND, context: LPARAM) -> i32 {
         rect
     };
     let bounds = surface_bounds(*desktop, frame);
-    if usable(bounds) {
+    if usable(bounds)
+        && !(kind == Kind::Menu
+            && windows
+                .iter()
+                .any(|w| w.kind == Kind::Menu && w.bounds == bounds))
+    {
         windows.push(Window {
             bounds,
             id: hwnd as usize,
@@ -444,6 +490,25 @@ impl Wheel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn winforms_dropdown_is_not_an_ordinary_form_or_child() {
+        let name = "WindowsForms10.Window.20808.app.0.bd0a2_r6_ad1";
+        assert!(forms_dropdown(name, 0x96000000, 0x10008));
+        assert!(forms_dropdown(
+            "WindowsForms10.Window.808.app.0.other",
+            WS_POPUP,
+            WS_EX_TOPMOST
+        ));
+        assert!(!forms_dropdown(name, WS_CHILD, WS_EX_TOPMOST));
+        assert!(!forms_dropdown(name, WS_POPUP | WS_CAPTION, WS_EX_TOPMOST));
+        assert!(!forms_dropdown(name, WS_POPUP, 0));
+        assert!(!forms_dropdown(
+            "WindowsForms10.Window.0.app.0.other",
+            WS_POPUP,
+            WS_EX_TOPMOST
+        ));
+    }
 
     #[test]
     fn menu_beats_its_rows_and_cycles_to_tray_then_screen() {

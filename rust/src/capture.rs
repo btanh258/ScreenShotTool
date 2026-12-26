@@ -8,6 +8,7 @@ mod targets;
 
 pub(crate) use overlay::{Frame, PopupImage, start};
 pub(crate) use results::{reposition, set_toast_enabled, toast_enabled};
+pub(crate) use snap::{is_popup, menu_windows};
 
 use image::RgbaImage;
 use std::ptr::null_mut;

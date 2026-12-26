@@ -166,12 +166,16 @@ fn desktop_bounds() -> Bounds {
 
 impl Frame {
     pub(crate) fn freeze() -> Result<Self, String> {
+        Self::freeze_with_popup(null_mut())
+    }
+
+    pub(crate) fn freeze_with_popup(popup: HWND) -> Result<Self, String> {
         let desktop = desktop_bounds();
         let frozen = Surface::frozen(desktop)?;
         Ok(Self {
             desktop,
             frozen,
-            menus: menu_bounds(desktop),
+            menus: menu_bounds(desktop, popup),
         })
     }
 }
