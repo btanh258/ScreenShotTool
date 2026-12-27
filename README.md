@@ -6,10 +6,10 @@ Chụp màn hình, chú thích và ghim ảnh trên **Windows 10/11 x64**. Ứng
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/editor-dark.png">
-  <img src="docs/images/editor-light.png" alt="Trình chỉnh sửa ScreenShotTool đang mở ảnh chụp bảng chọn sáu giao diện theo mùa" width="100%">
+  <img src="docs/images/editor-light.png" alt="Trình chỉnh sửa ScreenShotTool với chủ đề Tết Việt và bảng chọn sáu giao diện theo mùa" width="100%">
 </picture>
 
-[Xem bản sáng · Trung thu](docs/images/editor-light.png) · [Xem bản tối · Giáng sinh](docs/images/editor-dark.png)
+**Tết Việt** · [Xem chế độ sáng](docs/images/editor-light.png) · [Xem chế độ tối](docs/images/editor-dark.png)
 
 ## Chụp ảnh đầu tiên
 
