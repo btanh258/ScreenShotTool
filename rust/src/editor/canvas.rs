@@ -56,6 +56,15 @@ impl BaseLayout {
                 let first = x0 + ((x0 + y + 1) & 1);
                 for x in (first..x1).step_by(2) {
                     let cell = Area::new(ox + x as f32 * tile, oy + y as f32 * tile, tile, tile);
+                    // Preserve the checker at filtered edges, even on opaque images.
+                    if raster.opaque
+                        && cell.x > ox + 2.
+                        && cell.y > oy + 2.
+                        && cell.right() < self.image.right() - 2.
+                        && cell.bottom() < self.image.bottom() - 2.
+                    {
+                        continue;
+                    }
                     FillRect(dc, &chrome::box_rect(cell.intersect(dirty)), brush);
                 }
             }
@@ -190,7 +199,32 @@ mod tests {
     }
 
     #[test]
+    fn opaque_checker_skip_matches_full_background() {
+        let a = buffer((160, 160));
+        let b = buffer(a.size);
+        let mut raster =
+            Raster::from_rgba(RgbaImage::from_pixel(100, 100, Rgba([12, 80, 140, 255]))).unwrap();
+        assert!(raster.opaque);
+        for zoom in [0.63, 1.0, 1.45] {
+            let image = Area::new(1.25, 2.75, 100. * zoom, 100. * zoom);
+            let layout = BaseLayout::new(image, image, zoom, Theme::new(false), 1.25);
+            raster.opaque = false;
+            assert!(layout.draw(a.dc, null_mut(), image.round(), &raster));
+            raster.opaque = true;
+            assert!(layout.draw(b.dc, null_mut(), image.round(), &raster));
+            for y in (3..image.bottom() as i32).step_by(5) {
+                for x in (2..image.right() as i32).step_by(5) {
+                    unsafe {
+                        assert_eq!(GetPixel(a.dc, x, y), GetPixel(b.dc, x, y));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn cached_base_matches_direct_rendering_through_fit_and_nearest_zoom() {
+        assert!(graphics::initialize());
         let original = RgbaImage::from_fn(420, 380, |x, y| {
             Rgba([x as u8, y as u8, (x * y) as u8, (x + y) as u8])
         });

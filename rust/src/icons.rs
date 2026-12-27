@@ -18,6 +18,7 @@ pub(crate) enum Icon {
     Close,
     Undo,
     Redo,
+    Maximize,
     Minus,
     Plus,
     Random,
@@ -46,7 +47,7 @@ pub(crate) enum Icon {
     ToastCorner { right: bool, bottom: bool },
     Move,
     Power,
-    Check,
+    Season(usize),
     History,
     Refresh,
     Exit,
@@ -60,6 +61,57 @@ pub(crate) enum Icon {
 /// Convert the BGR order used by Win32 COLORREF values to RGB.
 pub(crate) fn rgb(color: COLORREF) -> u32 {
     color.swap_bytes() >> 8
+}
+
+/// Use the same antialiasing and pixel centers for chrome, keycaps and menu items.
+pub(crate) fn frame(dc: HDC, r: RECT, radius: i32, fill: Option<u32>, edge: Option<u32>) -> bool {
+    let w = (r.right - r.left) as f32;
+    let h = (r.bottom - r.top) as f32;
+    if w <= 1. || h <= 1. || radius < 1 {
+        return false;
+    }
+    let Some(p) = Painter::new(
+        dc,
+        RECT {
+            left: r.left,
+            top: r.top,
+            right: r.left + 20,
+            bottom: r.top + 20,
+        },
+        20,
+        edge.unwrap_or_default(),
+        fill.unwrap_or_default(),
+    ) else {
+        return false;
+    };
+    let inset = if edge.is_some() { 0.5 } else { 0. };
+    let d = (radius as f32 * 2.).min(w - 2. * inset).min(h - 2. * inset);
+    let x = w - inset - d;
+    let y = h - inset - d;
+    unsafe {
+        GdipSetPenWidth(p.pen, 1.);
+        let mut path = null_mut();
+        if GdipCreatePath(FillModeAlternate, &mut path) != Ok {
+            return false;
+        }
+        for (l, t, angle) in [
+            (inset, inset, 180.),
+            (x, inset, 270.),
+            (x, y, 0.),
+            (inset, y, 90.),
+        ] {
+            GdipAddPathArc(path, l, t, d, d, angle, 90.);
+        }
+        GdipClosePathFigure(path);
+        if fill.is_some() {
+            GdipFillPath(p.graphics, p.detail.cast(), path);
+        }
+        if edge.is_some() {
+            GdipDrawPath(p.graphics, p.pen, path);
+        }
+        GdipDeletePath(path);
+    }
+    true
 }
 
 /// Draw a square icon of the requested physical pixel size, centered in the supplied bounds.
@@ -352,6 +404,7 @@ fn paint(p: &Painter, icon: Icon) {
             p.line([(4.7, 10.3), (9.7, 15.3)]);
             p.detail_rect([2.8, 17.5, 14.4, 1.7]);
         }
+        Icon::Maximize => p.rounded([3.6, 3.6, 12.8, 12.8], 1.9),
         Icon::Rectangle => p.rounded([2.35, 4.3, 15.3, 11.4], 1.3),
         Icon::Oval => p.ellipse([2.25, 4.2, 15.5, 11.6]),
         Icon::Arrow => {
@@ -438,7 +491,64 @@ fn paint(p: &Painter, icon: Icon) {
             p.arc([2.7, 3.5, 14.6, 14.6], -48., 276.);
             p.line([(10., 2.2), (10., 9.6)]);
         }
-        Icon::Check => p.line([(3.3, 10.3), (7.6, 14.6), (16.8, 5.4)]),
+        Icon::Season(n) => match n {
+            0 | 1 => {
+                for j in 0..5 {
+                    let a = j as f32 * std::f32::consts::TAU / 5.;
+                    let (x, y) = (10. + 5.4 * a.sin(), 10. - 5.4 * a.cos());
+                    if n == 0 {
+                        p.dot((x, y), 2.55)
+                    } else {
+                        p.ellipse([x - 2.3, y - 2.3, 4.6, 4.6]);
+                    }
+                }
+                p.dot((10., 10.), 1.9);
+            }
+            2 => {
+                p.detail_polygon([(9., 2.), (9., 12.), (2.5, 12.)]);
+                p.detail_polygon([(11., 5.), (17., 12.), (11., 12.)]);
+                p.detail_polygon([(1.5, 14.), (18.5, 14.), (15., 17.5), (5., 17.5)]);
+            }
+            3 => {
+                p.detail_polygon([
+                    (10., 1.),
+                    (12., 6.),
+                    (15., 4.),
+                    (14., 9.),
+                    (18.5, 8.),
+                    (17., 12.),
+                    (18., 13.),
+                    (12., 15.),
+                    (7., 15.),
+                    (2., 13.),
+                    (3., 12.),
+                    (1.5, 8.),
+                    (6., 9.),
+                    (5., 4.),
+                    (8., 6.),
+                ]);
+                p.line([(10., 14.), (10., 18.)]);
+            }
+            4 => {
+                p.rounded([3.5, 4., 13., 10.], 4.5);
+                p.ellipse([7.5, 4., 5., 10.]);
+                p.line([(8., 2.), (12., 2.)]);
+                p.line([(10., 14.), (10., 18.)]);
+            }
+            _ => {
+                for j in 0..6 {
+                    let a = j as f32 * std::f32::consts::TAU / 6.;
+                    let pt = |x: f32, y: f32| {
+                        (
+                            10. + a.sin() * x + a.cos() * y,
+                            10. + a.cos() * x - a.sin() * y,
+                        )
+                    };
+                    p.line([pt(0., 0.), pt(8., 0.)]);
+                    p.line([pt(6.8, -2.), pt(4.75, 0.), pt(6.8, 2.)]);
+                }
+            }
+        },
         Icon::History => {
             p.arc([2.6, 2.6, 14.8, 14.8], 211., 287.);
             p.line([(3.65, 3.), (3.65, 6.2), (7., 6.2)]);

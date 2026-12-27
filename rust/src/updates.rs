@@ -27,10 +27,7 @@ use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     WaitForSingleObject,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    IDYES, IsWindow, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
-    PostMessageW, WM_CLOSE,
-};
+use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_CLOSE};
 use windows_sys::core::GUID;
 
 const API_HOST: &str = "api.github.com";
@@ -96,11 +93,11 @@ fn check_release(window: HWND) -> Result<(), String> {
         return Ok(());
     }
     let prompt = format!(
-        "Bản hiện tại {}\nBản mới {}\n\nĐồng ý tải bản mới và khởi động lại ScreenShotTool?",
+        "Cập nhật từ {} lên {} và khởi động lại ScreenShotTool?\nBản chính thức có thể không có giao diện theo mùa.",
         env!("CARGO_PKG_VERSION"),
         release.version,
     );
-    if !confirm(&prompt) || unsafe { IsWindow(window) } == 0 {
+    if !crate::tray::confirm_update(&prompt) || unsafe { IsWindow(window) } == 0 {
         return Ok(());
     }
     let data = http::get("github.com", &release.path, release.size, true)?;
@@ -146,19 +143,6 @@ fn handoff(window: HWND, stage: &Path, helper: &mut Child) -> Result<(), String>
     let _ = helper.kill();
     let _ = helper.wait();
     Err(error)
-}
-
-fn confirm(message: &str) -> bool {
-    let title = wide("Có bản cập nhật mới");
-    let message = wide(message);
-    unsafe {
-        MessageBoxW(
-            null_mut(),
-            message.as_ptr(),
-            title.as_ptr(),
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_SETFOREGROUND,
-        ) == IDYES
-    }
 }
 
 struct Manifest {
@@ -570,10 +554,6 @@ fn parent(path: &Path) -> Result<&Path, String> {
 
 fn path_wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
-}
-
-fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain([0]).collect()
 }
 
 fn text(error: impl std::fmt::Display) -> String {

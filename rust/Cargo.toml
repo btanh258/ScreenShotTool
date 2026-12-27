@@ -1,6 +1,6 @@
 [package]
 name = "screenshottool"
-version = "1.7.0"
+version = "1.8.0"
 edition = "2024"
 license = "MIT"
 description = "A Windows screenshot capture and annotation tool"
@@ -52,5 +52,6 @@ windows-sys = { version = "0.61", features = [
 winresource = "0.1"
 
 [profile.release]
-lto = "thin"
+lto = "fat"
+codegen-units = 1
 strip = "symbols"

@@ -45,7 +45,7 @@ struct Overlay {
     wheel: Wheel,
     pending_targets: Option<Receiver<Targets>>,
     pending_toasts: Option<super::shell_toasts::Pending>,
-    shell_active: bool,
+    shell_hosts: Vec<Bounds>,
     theme: Theme,
     pointer: POINT,
     edge_pointer: POINT,
@@ -234,7 +234,10 @@ pub(crate) fn start(frame: Option<Frame>) -> Result<(), String> {
         wheel: Wheel::default(),
         pending_targets: Some(receive),
         pending_toasts,
-        shell_active,
+        shell_hosts: regions
+            .iter()
+            .map(|&r| surface_bounds(desktop, r))
+            .collect(),
         pointer: POINT::default(),
         edge_pointer: POINT::default(),
         press: None,
@@ -379,7 +382,9 @@ unsafe extern "system" fn window_proc(
                 None
             };
             overlay.press = None;
-            if (selection.is_some() || !overlay.shell_active) && unsafe { GetCapture() } == window {
+            if (selection.is_some() || overlay.shell_hosts.is_empty())
+                && unsafe { GetCapture() } == window
+            {
                 unsafe { ReleaseCapture() };
             }
             if let Some(selection) = selection {
@@ -403,7 +408,9 @@ unsafe extern "system" fn window_proc(
             handle_key(window, overlay, ESCAPE);
             0
         }
-        WM_ACTIVATE if wparam & 0xffff != WA_INACTIVE as usize && overlay.shell_active => {
+        WM_ACTIVATE
+            if wparam & 0xffff != WA_INACTIVE as usize && !overlay.shell_hosts.is_empty() =>
+        {
             if unsafe { GetCapture() }.is_null() {
                 unsafe { SetCapture(window) };
             }
@@ -417,12 +424,22 @@ unsafe extern "system" fn window_proc(
             unsafe { DefWindowProcW(window, message, wparam, lparam) }
         }
         WM_TIMER if wparam == TIMER => {
+            // Shell may receive WM_MOUSEMOVE even though the click hook still
+            // gives us accurate screen coordinates. Only bridge missing moves
+            // while capturing a desktop with a live banner.
+            let mut changed = false;
+            if !overlay.shell_hosts.is_empty() {
+                let mut point = POINT::default();
+                if unsafe { GetPhysicalCursorPos(&mut point) } != 0 {
+                    changed = overlay.sync_shell_pointer(point);
+                }
+            }
             if let Some(receive) = &overlay.pending_targets {
                 match receive.try_recv() {
                     Ok(targets) => {
                         overlay.targets = targets;
                         overlay.pending_targets = None;
-                        overlay.refresh(window);
+                        changed = true;
                     }
                     Err(mpsc::TryRecvError::Disconnected) => overlay.pending_targets = None,
                     Err(mpsc::TryRecvError::Empty) => {}
@@ -437,14 +454,21 @@ unsafe extern "system" fn window_proc(
                 if !cards.is_empty() {
                     super::snap::add_shell_cards(&mut overlay.windows, cards, true);
                     overlay.wheel = Wheel::default();
-                    overlay.refresh(window);
+                    changed = true;
                 }
+            }
+            if changed {
+                overlay.refresh(window);
             }
             let foreground = unsafe { GetForegroundWindow() } == window;
             let key = key_down();
             let new_key = key.filter(|_| key != overlay.last_key);
             overlay.last_key = key;
-            if foreground && overlay.pending_targets.is_none() && overlay.pending_toasts.is_none() {
+            if foreground
+                && overlay.shell_hosts.is_empty()
+                && overlay.pending_targets.is_none()
+                && overlay.pending_toasts.is_none()
+            {
                 unsafe { KillTimer(window, TIMER) };
             } else if let Some(key) = new_key.filter(|_| !foreground) {
                 handle_key(window, overlay, key);
@@ -571,6 +595,44 @@ impl Visuals {
 }
 
 impl SelectionVisual {
+    fn place_by_toast(&mut self, host: Bounds, monitor: Monitor) {
+        // Shell draws above topmost windows. Keep the inner edge of our
+        // stroke flush with the crop; the dark gap used to look like padding.
+        let d = |n| scale(n, monitor.dpi);
+        let stroke = d(2);
+        let card = self.bounds;
+        self.outline = Bounds {
+            left: card.left - stroke,
+            top: card.top - stroke,
+            right: card.right + stroke,
+            bottom: card.bottom + stroke,
+        }
+        .intersect(monitor.bounds);
+
+        // Keep the small dimension label outside the shell stack. The card
+        // itself is already visible, so no second image is needed.
+        let screen = monitor.bounds;
+        let gap = d(6);
+        let label = self.size_plate.bounds;
+        let (w, h) = (label.width(), label.height());
+        let x = label.left;
+        let y = card.top.clamp(screen.top, screen.bottom - h);
+        let candidates = [
+            (x, card.top - gap - h),
+            (host.left.min(card.left) - gap - w, y),
+            (host.right.max(card.right) + gap, y),
+            (x, host.top.min(card.top) - gap - h),
+            (x, host.bottom.max(card.bottom) + gap),
+        ];
+        if let Some(rect) = candidates
+            .into_iter()
+            .map(|(x, y)| Bounds::xywh(x, y, w, h))
+            .find(|&r| r.intersect(screen) == r && r.intersect(host).area() == 0)
+        {
+            self.size_plate.bounds = rect;
+        }
+    }
+
     fn accents(self) -> [Bounds; 8] {
         let [top, bottom, left, right] = frame_edges(self.outline, scale(2, self.size_plate.dpi));
         let [top_left, bottom_left, top_right, bottom_right] = self.handles;
@@ -652,6 +714,25 @@ impl Overlay {
             x: position.x - self.desktop.left,
             y: position.y - self.desktop.top,
         });
+    }
+
+    fn sync_shell_pointer(&mut self, screen: POINT) -> bool {
+        let local = POINT {
+            x: screen.x - self.desktop.left,
+            y: screen.y - self.desktop.top,
+        };
+        if self.pointer.x == local.x && self.pointer.y == local.y {
+            return false;
+        }
+        if !self
+            .shell_hosts
+            .iter()
+            .any(|host| host.contains(local) || host.contains(self.pointer))
+        {
+            return false;
+        }
+        self.track(local);
+        true
     }
 
     fn track(&mut self, POINT { x, y }: POINT) {
@@ -738,7 +819,7 @@ impl Overlay {
 
     fn layout(&self) -> Visuals {
         let monitor = self.monitor();
-        Visuals {
+        let mut visuals = Visuals {
             pointer: self.pointer,
             selection: self
                 .selection()
@@ -750,7 +831,25 @@ impl Overlay {
                 None
             },
             loupe: layout_loupe(self.pointer, monitor),
+        };
+        if let Some(selection) = &mut visuals.selection
+            && self.press.as_ref().is_none_or(|p| !p.dragged)
+            && let Some(&host) = self
+                .shell_hosts
+                .iter()
+                .find(|r| r.intersect(selection.bounds).area() > 0)
+            && self
+                .windows
+                .iter()
+                .any(|w| w.is_notification(selection.bounds))
+        {
+            selection.place_by_toast(host, monitor);
+            visuals.loupe = None;
+            visuals.hint = visuals
+                .hint
+                .filter(|hint| selection.size_plate.bounds.intersect(hint.bounds).area() == 0);
         }
+        visuals
     }
 
     fn refresh(&mut self, window: HWND) {
@@ -838,24 +937,9 @@ impl Overlay {
             selection.bottom + d(6)
         }
         .clamp(bounds.top, bounds.bottom - height);
-        // Draw outside the live toast. The saved pixels still use selection.
-        let outline = if self.shell_active
-            && self.press.as_ref().is_none_or(|p| !p.dragged)
-            && self.windows.iter().any(|w| w.is_notification(selection))
-        {
-            Bounds {
-                left: selection.left - d(4),
-                top: selection.top - d(4),
-                right: selection.right + d(4),
-                bottom: selection.bottom + d(4),
-            }
-            .intersect(self.frozen.bounds())
-        } else {
-            selection
-        };
         SelectionVisual {
             bounds: selection,
-            outline,
+            outline: selection,
             size_plate: Plate {
                 bounds: Bounds::xywh(x, y, width, height),
                 dpi: monitor.dpi,
@@ -1176,7 +1260,7 @@ mod tests {
             wheel: Wheel::default(),
             pending_targets: None,
             pending_toasts: None,
-            shell_active: false,
+            shell_hosts: Vec::new(),
             theme: Theme {
                 window: 0,
                 panel: 0,
@@ -1195,6 +1279,90 @@ mod tests {
 
     fn mouse_message(x: i16, y: i16) -> LPARAM {
         (u32::from(x as u16) | (u32::from(y as u16) << 16)) as LPARAM
+    }
+
+    #[test]
+    fn phone_link_hover_matches_click_and_keeps_readouts_clear_of_stacked_cards() {
+        let mut overlay = mixed_dpi_overlay();
+        overlay.desktop = Bounds::xywh(-1440, -100, 1440, 900);
+        overlay.frozen = Surface::new(1440, 900).unwrap();
+        let screen = overlay.frozen.bounds();
+        for dpi in [96, 120, 144, 192] {
+            let d = |n| scale(n, dpi);
+            overlay.monitors = vec![Monitor {
+                bounds: screen,
+                dpi,
+            }];
+            let host = Bounds::xywh(1440 - d(396), 900 - d(395), d(396), d(347));
+            let upper = Bounds::xywh(host.left + d(16), host.top + d(30), d(364), d(145));
+            let lower = upper.offset(0, d(159));
+            overlay.shell_hosts = vec![host];
+            overlay.windows.clear();
+            super::super::snap::add_shell_cards(&mut overlay.windows, vec![upper, lower], true);
+            for card in [lower, upper] {
+                let point = POINT {
+                    x: card.right - d(12) + overlay.desktop.left,
+                    y: card.top + d(21) + overlay.desktop.top,
+                };
+                assert!(overlay.sync_shell_pointer(point));
+                assert!(!overlay.sync_shell_pointer(point));
+                let visuals = overlay.layout();
+                let target = visuals.selection.unwrap();
+                assert_eq!(target.bounds, card);
+                let [top, bottom, left, right, ..] = target.accents();
+                assert_eq!((top.bottom, bottom.top), (card.top, card.bottom));
+                assert_eq!((left.right, right.left), (card.left, card.right));
+                assert!(visuals.loupe.is_none());
+                let size = target.size_plate.bounds;
+                assert_eq!(size.width(), d(106));
+                assert_eq!(size.intersect(host).area(), 0);
+                assert_eq!(size.intersect(screen), size);
+                overlay.track_screen(point);
+                overlay.press_here();
+                assert_eq!(overlay.selection(), Some(target.bounds));
+                overlay.press = None;
+            }
+            assert!(overlay.sync_shell_pointer(POINT { x: -1410, y: 50 }));
+            assert!(overlay.selection().is_none());
+            assert!(!overlay.sync_shell_pointer(POINT { x: -1370, y: 50 }));
+        }
+    }
+
+    #[test]
+    fn shell_hover_repaints_when_exact_bounds_arrive_without_pointer_movement() {
+        let mut overlay = mixed_dpi_overlay();
+        let frame = overlay.frozen.bounds();
+        overlay.monitors = vec![Monitor {
+            bounds: frame,
+            dpi: 96,
+        }];
+        overlay.shell_hosts = vec![Bounds::xywh(200, 90, 200, 160)];
+        let estimate = Bounds::xywh(206, 120, 181, 117);
+        let exact = Bounds::xywh(206, 136, 181, 101);
+        super::super::snap::add_shell_cards(&mut overlay.windows, vec![estimate], false);
+        overlay.track(POINT { x: 30, y: 170 });
+        let incremental = Surface::new(frame.width(), frame.height()).unwrap();
+        let full = Surface::new(frame.width(), frame.height()).unwrap();
+        overlay.visuals = overlay.layout();
+        overlay.paint(incremental.dc, &[frame.native()]);
+        check_paint(&mut overlay, &incremental, &full, "enter toast", |o| {
+            assert!(o.sync_shell_pointer(POINT { x: 120, y: 90 }));
+        });
+        assert_eq!(overlay.visuals.selection.unwrap().bounds, estimate);
+        check_paint(&mut overlay, &incremental, &full, "exact toast", |o| {
+            super::super::snap::add_shell_cards(&mut o.windows, vec![exact], true);
+        });
+        let selection = overlay.visuals.selection.unwrap();
+        assert_eq!(selection.bounds, exact);
+        assert!(overlay.visuals.loupe.is_none());
+        assert_eq!(selection.size_plate.bounds.width(), 106);
+        check_paint(&mut overlay, &incremental, &full, "move on toast", |o| {
+            assert!(o.sync_shell_pointer(POINT { x: 165, y: 90 }));
+        });
+        check_paint(&mut overlay, &incremental, &full, "leave toast", |o| {
+            assert!(o.sync_shell_pointer(POINT { x: -130, y: 80 }));
+        });
+        assert!(overlay.visuals.loupe.is_some());
     }
 
     #[test]

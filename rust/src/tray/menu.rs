@@ -1,4 +1,7 @@
+use crate::editor::PaintBuffer;
+use std::cell::RefCell;
 use std::ptr::{null, null_mut};
+use std::rc::Rc;
 
 use serde_json::Value;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
@@ -23,6 +26,7 @@ pub(super) const STARTUP: u32 = 201;
 pub(super) const OPEN: u32 = 202;
 pub(super) const CLEAR: u32 = 203;
 pub(super) const UPDATE: u32 = 204;
+pub(super) const EDITOR: u32 = 208;
 pub(super) const ABOUT: u32 = 205;
 pub(super) const EXIT: u32 = 206;
 pub(super) const TOGGLE_TOAST: u32 = 207;
@@ -68,6 +72,7 @@ impl Trailing {
 }
 
 struct Row {
+    buffer: Rc<RefCell<Option<PaintBuffer>>>,
     label: String,
     trailing: Trailing,
     icon: Option<Icon>,
@@ -76,6 +81,7 @@ struct Row {
     dpi: u32,
     submenu: bool,
     separator: bool,
+    banner: bool,
 }
 
 impl Row {
@@ -101,6 +107,7 @@ impl Row {
 }
 
 struct Menu {
+    buffer: Rc<RefCell<Option<PaintBuffer>>>,
     handle: HMENU,
     theme: Theme,
     background: HBRUSH,
@@ -115,6 +122,7 @@ impl Menu {
     fn new(theme: Theme, dpi: u32) -> Self {
         let background = unsafe { CreateSolidBrush(theme.window) };
         let mut menu = Self {
+            buffer: Rc::default(),
             handle: null_mut(),
             theme,
             background,
@@ -155,6 +163,7 @@ impl Menu {
         let mut text = wide(label);
         let separator = label.is_empty();
         self.rows.push(Box::new(Row {
+            buffer: self.buffer.clone(),
             label: label.to_owned(),
             trailing,
             icon,
@@ -163,6 +172,7 @@ impl Menu {
             dpi: self.dpi,
             submenu: !submenu.is_null(),
             separator,
+            banner: id == EDITOR,
         }));
         let row = &**self.rows.last().unwrap();
         let item = MENUITEMINFOW {
@@ -250,6 +260,139 @@ impl Menu {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum EditCommand {
+    Copy,
+    Save,
+    Pin,
+    Undo,
+    Redo,
+    Delete,
+    Fit,
+    Appearance,
+}
+// Native popup windows exist only during TrackPopupMenu, including nested submenus.
+// Limit the callback to this UI thread and the lifetime of this menu.
+struct PopupCorners(HHOOK);
+impl PopupCorners {
+    fn install() -> Self {
+        unsafe {
+            Self(SetWindowsHookExW(
+                WH_CALLWNDPROC,
+                Some(round_popup),
+                null_mut(),
+                windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+            ))
+        }
+    }
+}
+impl Drop for PopupCorners {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                UnhookWindowsHookEx(self.0);
+            }
+        }
+    }
+}
+unsafe extern "system" fn round_popup(code: i32, w: usize, l: isize) -> isize {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    };
+    unsafe {
+        if code >= 0 && l != 0 {
+            let msg = &*(l as *const CWPSTRUCT);
+            if msg.message == WM_WINDOWPOSCHANGED
+                && msg.lParam != 0
+                && GetClassLongW(msg.hwnd, GCW_ATOM) == 32768
+            {
+                let pos = &*(msg.lParam as *const WINDOWPOS);
+                if pos.flags & SWP_NOSIZE == 0 && pos.cx > 0 && pos.cy > 0 {
+                    let pref = DWMWCP_ROUND;
+                    if DwmSetWindowAttribute(
+                        msg.hwnd,
+                        DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                        (&pref as *const i32).cast(),
+                        4,
+                    ) < 0
+                    {
+                        let dpi = windows_sys::Win32::UI::HiDpi::GetDpiForWindow(msg.hwnd);
+                        let diameter = scale(22, dpi.max(96));
+                        let clip =
+                            CreateRoundRectRgn(0, 0, pos.cx + 1, pos.cy + 1, diameter, diameter);
+                        if !clip.is_null() && SetWindowRgn(msg.hwnd, clip, 0) == 0 {
+                            DeleteObject(clip);
+                        }
+                    }
+                }
+            }
+        }
+        CallNextHookEx(null_mut(), code, w, l)
+    }
+}
+
+pub(crate) fn editor_menu(owner: HWND, pt: POINT, enabled: [bool; 3]) -> Option<EditCommand> {
+    use EditCommand::*;
+    let cfg = crate::settings::load();
+    let [_, undo, redo, delete, _] = super::shortcut::configured(&cfg);
+    let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(owner) };
+    let theme = Theme::from_config(&cfg);
+    let mut menu = Menu::new(theme, dpi);
+    let rows = [
+        (Copy, "Sao chép ảnh", Icon::Copy, "Ctrl+C", true),
+        (Save, "Lưu ảnh…", Icon::Save, "Ctrl+S", true),
+        (Pin, "Ghim ảnh", Icon::Pin, "", true),
+        (Undo, "Hoàn tác", Icon::Undo, undo.as_str(), enabled[0]),
+        (Redo, "Làm lại", Icon::Redo, redo.as_str(), enabled[1]),
+        (
+            Delete,
+            "Xóa phần đã chọn",
+            Icon::Delete,
+            delete.as_str(),
+            enabled[2],
+        ),
+        (Fit, "Vừa cửa sổ", Icon::Fit, "Ctrl+0", true),
+        (
+            Appearance,
+            "Giao diện…",
+            Icon::Season(theme.scene / 2),
+            "",
+            true,
+        ),
+    ];
+    for (j, &(_, name, icon, shortcut, on)) in rows.iter().enumerate() {
+        if j == 3 || j == 6 {
+            menu.separator(menu.handle);
+        }
+        let key = if shortcut.is_empty() {
+            Trailing::None
+        } else {
+            Trailing::Shortcut(shortcut.into())
+        };
+        menu.insert(
+            menu.handle,
+            if on { j as u32 + 1 } else { 0 },
+            name,
+            key,
+            Some(icon),
+            null_mut(),
+        );
+    }
+    let _corners = PopupCorners::install();
+    let id = unsafe {
+        TrackPopupMenu(
+            menu.handle,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_WORKAREA,
+            pt.x,
+            pt.y,
+            0,
+            owner,
+            null(),
+        )
+    };
+    rows.get((id as usize).checked_sub(1)?).map(|v| v.0)
+}
+
 impl Drop for Menu {
     fn drop(&mut self) {
         unsafe {
@@ -278,6 +421,7 @@ pub(super) fn select(
     }
     let mut menu = Menu::new(Theme::from_config(config), dpi.max(96));
     let root = menu.handle;
+    menu.item(root, EDITOR, "Mở trình chỉnh sửa", None);
     menu.insert(
         root,
         CAPTURE,
@@ -306,7 +450,7 @@ pub(super) fn select(
         "Khởi động cùng Windows"
     };
     let startup_icon = match startup {
-        State::Enabled => Icon::Check,
+        State::Enabled => Icon::Season(menu.theme.scene / 2),
         State::DisabledByWindows => Icon::Minus,
         State::Unregistered => Icon::Power,
     };
@@ -348,6 +492,7 @@ pub(super) fn select(
 
     unsafe {
         SetForegroundWindow(owner);
+        let _corners = PopupCorners::install();
         let command = TrackPopupMenu(
             root,
             TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_WORKAREA,
@@ -362,12 +507,17 @@ pub(super) fn select(
     }
 }
 
-pub(super) unsafe fn measure(item: &mut MEASUREITEMSTRUCT) -> bool {
+pub(crate) unsafe fn measure(item: &mut MEASUREITEMSTRUCT) -> bool {
     if item.CtlType != ODT_MENU || item.itemData == 0 {
         return false;
     }
     let row = unsafe { &*(item.itemData as *const Row) };
     let px = |value| scale(value, row.dpi);
+    if row.banner {
+        item.itemWidth = px(280) as u32;
+        item.itemHeight = px(86) as u32;
+        return true;
+    }
     if row.separator {
         item.itemWidth = 0;
         item.itemHeight = px(11) as u32;
@@ -399,11 +549,15 @@ pub(super) unsafe fn measure(item: &mut MEASUREITEMSTRUCT) -> bool {
     true
 }
 
-pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT) -> bool {
+pub(crate) unsafe fn draw(item: &DRAWITEMSTRUCT) -> bool {
     if item.CtlType != ODT_MENU || item.itemData == 0 {
         return false;
     }
     let row = unsafe { &*(item.itemData as *const Row) };
+    PaintBuffer::control(&row.buffer, item, |local| paint_row(local, row))
+}
+
+fn paint_row(item: &DRAWITEMSTRUCT, row: &Row) -> bool {
     let dc = item.hDC;
     let bounds = item.rcItem;
     let px = |value| scale(value, row.dpi);
@@ -426,6 +580,55 @@ pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT) -> bool {
 
     let disabled = item.itemState & (ODS_DISABLED | ODS_GRAYED) != 0 || row.trailing.disabled();
     let active = !disabled && item.itemState & ODS_SELECTED != 0;
+    if row.banner {
+        if !palette.high_contrast {
+            crate::seasons::panel(
+                dc,
+                bounds,
+                palette.scene,
+                crate::seasons::Panel::Menu,
+                icons::rgb(palette.window),
+            );
+        }
+        let old = unsafe { SelectObject(dc, row.fonts.primary) };
+        let left = bounds.left + px(18);
+        let flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
+        theme::draw_text(
+            dc,
+            RECT {
+                left,
+                top: bounds.top + px(17),
+                bottom: bounds.top + px(42),
+                ..bounds
+            },
+            "ScreenShotTool",
+            palette.text,
+            flags,
+        );
+        unsafe {
+            SelectObject(dc, row.fonts.key);
+        }
+        theme::draw_text(
+            dc,
+            RECT {
+                left,
+                top: bounds.top + px(42),
+                bottom: bounds.bottom - px(17),
+                ..bounds
+            },
+            if active {
+                "Mở trình chỉnh sửa  ›"
+            } else {
+                crate::seasons::NAMES[palette.scene / 2]
+            },
+            palette.accent,
+            flags,
+        );
+        unsafe {
+            SelectObject(dc, old);
+        }
+        return true;
+    }
     if active {
         theme::round_rect(
             dc,
@@ -435,7 +638,7 @@ pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT) -> bool {
                 right: bounds.right - px(4),
                 bottom: bounds.bottom - px(1),
             },
-            px(7),
+            px(10),
             palette.selection,
             None,
         );
@@ -553,7 +756,14 @@ pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT) -> bool {
             right: caption.right,
             ..bounds
         };
-        icons::draw(dc, Icon::Check, mark, px(18), glyph, glyph);
+        icons::draw(
+            dc,
+            Icon::Season(palette.scene / 2),
+            mark,
+            px(18),
+            glyph,
+            glyph,
+        );
         caption.right = mark.left - px(10);
     }
     theme::draw_text(dc, caption, &row.label, ink, flags);
@@ -582,6 +792,69 @@ pub(super) unsafe fn draw(item: &DRAWITEMSTRUCT) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn repeated_hover_updates_only_the_requested_menu_row() {
+        for mode in ["light", "dark"] {
+            let t = Theme::from_config(&json!({"theme": mode, "season": "tet"}));
+            let mut menu = Menu::new(t, 96);
+            menu.item(menu.handle, OPEN, "Mở ảnh…", Some(Icon::Open));
+            menu.item(
+                menu.handle,
+                UPDATE,
+                "Kiểm tra cập nhật",
+                Some(Icon::Refresh),
+            );
+            let area = RECT {
+                left: 0,
+                top: 0,
+                right: 310,
+                bottom: 120,
+            };
+            unsafe {
+                let screen = GetDC(null_mut());
+                let dc = CreateCompatibleDC(screen);
+                let bitmap = CreateCompatibleBitmap(screen, area.right, area.bottom);
+                ReleaseDC(null_mut(), screen);
+                let old = SelectObject(dc, bitmap);
+                let guard = 0x12ab34;
+                theme::fill(dc, &area, guard);
+                for i in 0..64 {
+                    for (index, row) in menu.rows.iter().enumerate() {
+                        let top = 10 + index as i32 * 39;
+                        let active = index == i % 2;
+                        let item = DRAWITEMSTRUCT {
+                            CtlType: ODT_MENU,
+                            itemData: std::ptr::from_ref(row.as_ref()) as usize,
+                            hDC: dc,
+                            itemState: if active { ODS_SELECTED } else { 0 },
+                            rcItem: RECT {
+                                left: 7,
+                                top,
+                                right: 300,
+                                bottom: top + 39,
+                            },
+                            ..Default::default()
+                        };
+                        assert!(draw(&item));
+                        assert_eq!(
+                            GetPixel(dc, 260, top + 19),
+                            if active { t.selection } else { t.window }
+                        );
+                        assert_eq!(GetPixel(dc, 5, top + 19), guard);
+                        assert_eq!(GetPixel(dc, 260, 9), guard);
+                    }
+                    assert_eq!(
+                        GetPixel(dc, 260, 29),
+                        if i % 2 == 0 { t.selection } else { t.window }
+                    );
+                }
+                SelectObject(dc, old);
+                DeleteObject(bitmap);
+                DeleteDC(dc);
+            }
+        }
+    }
 
     #[test]
     fn toast_submenu_keeps_selection_when_disabled() {

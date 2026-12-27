@@ -39,6 +39,7 @@ pub struct Raster {
     // GDI+ retains the address until the bitmap is disposed. Drop it before the buffer.
     bitmap: Bitmap,
     bgra: RgbaImage,
+    pub(super) opaque: bool,
 }
 
 impl Raster {
@@ -56,7 +57,11 @@ impl Raster {
             PIXEL_FORMAT_ARGB
         };
         let bitmap = unsafe { Bitmap::from_bgra(&mut bgra, format) }?;
-        Some(Self { bitmap, bgra })
+        Some(Self {
+            bitmap,
+            bgra,
+            opaque: format == PIXEL_FORMAT_PARGB,
+        })
     }
 
     pub fn bgra(&self) -> &RgbaImage {

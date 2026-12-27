@@ -61,6 +61,7 @@ pub fn load() -> Value {
         ("width", json!(4)),
         ("capture_hotkey", json!("Alt+X")),
         ("theme", json!("system")),
+        ("season", json!("auto")),
         ("editor_hotkeys", json!({})),
     ] {
         values.entry(key).or_insert(fallback);
@@ -79,7 +80,27 @@ pub fn set_values(values: &[(&str, Value)]) -> Result<(), String> {
 }
 
 fn update_values(data: &Path, executable: &Path, values: &[(&str, Value)]) -> Result<(), String> {
-    let mut config = read_values(data, executable);
+    // Preserve unreadable preferences instead of silently overwriting them on the next edit.
+    let mut config = match fs::read(data.join(CONFIG)) {
+        Ok(bytes) => {
+            let raw = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+            match serde_json::from_slice::<Map<String, Value>>(raw) {
+                Ok(config) => config,
+                Err(_) => {
+                    let backup = data.join(format!(
+                        "{CONFIG}.{}.{}.bak",
+                        std::process::id(),
+                        NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+                    ));
+                    preserve_file(&backup, &bytes)
+                        .map_err(|e| format!("Không thể sao lưu cấu hình bị lỗi. {e}"))?;
+                    read_values(data, executable)
+                }
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => read_values(data, executable),
+        Err(error) => return Err(error.to_string()),
+    };
     for (key, value) in values {
         if *key == "editor_hotkeys"
             && let (Some(existing), Some(changes)) = (
@@ -97,8 +118,8 @@ fn update_values(data: &Path, executable: &Path, values: &[(&str, Value)]) -> Re
     move_file(&temporary.0, &data.join(CONFIG), true).map_err(|error| error.to_string())
 }
 
-pub(crate) fn dark_theme() -> bool {
-    match load()["theme"].as_str() {
+pub(crate) fn dark_theme(config: &Value) -> bool {
+    match config["theme"].as_str() {
         Some("dark") => true,
         Some("light") => false,
         _ => {
@@ -179,6 +200,24 @@ fn write_history(folder: &Path, stamp: &str, data: &[u8]) -> Result<PathBuf, Str
     Ok(path)
 }
 
+// Both the original Python client and the native client stamp captures with
+// YYYYMMDD-HHMMSS followed by fractional seconds and an optional collision index.
+fn capture_name(path: &Path) -> bool {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+    {
+        return false;
+    }
+    let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+        return false;
+    };
+    let mut parts = stem.split('-');
+    let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+    matches!((parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(date), Some(time), Some(fraction), None) if date.len()==8 && time.len()==6 && (3..=10).contains(&fraction.len()) && digits(date) && digits(time) && digits(fraction))
+}
+
 fn history_entries(folder: &Path) -> io::Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
@@ -189,11 +228,7 @@ fn history_entries(folder: &Path) -> io::Result<Vec<PathBuf>> {
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
-        if entry.file_type()?.is_file()
-            && path
-                .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
-        {
+        if entry.file_type()?.is_file() && capture_name(&path) {
             paths.push(path);
         }
     }
@@ -308,6 +343,25 @@ mod tests {
     }
 
     #[test]
+    fn malformed_preferences_are_preserved_before_recovery() {
+        let folder = TestFolder::new();
+        let broken = br#"{"theme":"dark","unknown":"#;
+        fs::write(folder.0.join(CONFIG), broken).unwrap();
+        for width in [3, 5] {
+            update_values(&folder.0, &folder.0, &[("width", json!(width))]).unwrap();
+        }
+        let backup = fs::read_dir(&folder.0)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "bak"))
+            .collect::<Vec<_>>();
+        assert_eq!(backup.len(), 1);
+        assert_eq!(fs::read(&backup[0]).unwrap(), broken);
+        assert_eq!(read_values(&folder.0, &folder.0)["width"], json!(5));
+    }
+
+    #[test]
     fn settings_updates_keep_unknown_legacy_values_including_nested_shortcuts() {
         let folder = TestFolder::new();
         let config = folder.0.join(CONFIG);
@@ -329,6 +383,21 @@ mod tests {
             json!({"custom": "X", "undo": "Ctrl+Z"})
         );
         assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn history_cleanup_ignores_unrelated_png_files() {
+        let folder = TestFolder::new();
+        let other = folder.0.join("000-my-photo.png");
+        fs::write(&other, b"keep").unwrap();
+        for _ in 0..21 {
+            write_history(&folder.0, "20261208-170225-532", b"capture").unwrap();
+        }
+        assert_eq!(fs::read(other).unwrap(), b"keep");
+        assert_eq!(history_entries(&folder.0).unwrap().len(), 20);
+        assert!(capture_name(Path::new("20260318-120000-000.PNG")));
+        assert!(capture_name(Path::new("20260318-120000-123456.png")));
+        assert!(!capture_name(Path::new("20260318-120000-123-edit.png")));
     }
 
     #[test]

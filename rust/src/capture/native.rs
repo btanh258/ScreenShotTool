@@ -312,8 +312,10 @@ impl Surface {
         let pixels = unsafe { std::slice::from_raw_parts_mut(surface.pixels, surface.size) };
         for (from, to) in image
             .as_raw()
-            .chunks_exact(4)
-            .zip(pixels.chunks_exact_mut(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(pixels.as_chunks_mut::<4>().0)
         {
             to.copy_from_slice(&[
                 on_white(from[2], from[3]),
@@ -341,7 +343,7 @@ impl Surface {
             let row = y as usize * stride;
             let pixels =
                 &self.bytes()[row + range.left as usize * 4..row + range.right as usize * 4];
-            for bgra in pixels.chunks_exact(4) {
+            for bgra in pixels.as_chunks::<4>().0 {
                 rgba.extend_from_slice(&[bgra[2], bgra[1], bgra[0], 255]);
             }
         }
@@ -386,15 +388,14 @@ pub(super) struct Theme {
 
 impl Theme {
     pub fn active() -> Self {
-        let dark = crate::settings::dark_theme();
-        let tone = |dark_rgb, light_rgb| color(if dark { dark_rgb } else { light_rgb });
+        let p = crate::tray::theme::Theme::from_config(&crate::settings::load());
         Self {
-            window: tone(0x282220, 0xfffaf4),
-            panel: tone(0x322925, 0xf7eee5),
-            text: tone(0xfbf0e8, 0x2c201a),
-            muted: tone(0xd0b7a9, 0x644b3f),
-            line: tone(0x70594d, 0xd8c5ba),
-            accent: tone(0xffb87a, 0x91492c),
+            window: p.window,
+            panel: p.panel,
+            text: p.text,
+            muted: p.muted,
+            line: p.line,
+            accent: p.accent,
         }
     }
 }
@@ -411,6 +412,15 @@ pub(super) fn fill(dc: HDC, bounds: Bounds, color: COLORREF) {
 }
 
 pub(super) fn rounded(dc: HDC, bounds: Bounds, radius: i32, fill: COLORREF, border: COLORREF) {
+    if crate::icons::frame(
+        dc,
+        bounds.native(),
+        radius,
+        Some(crate::icons::rgb(fill)),
+        Some(crate::icons::rgb(border)),
+    ) {
+        return;
+    }
     unsafe {
         let pen = CreatePen(PS_SOLID, 1, border);
         let brush = CreateSolidBrush(fill);

@@ -8,12 +8,13 @@ use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW};
 
-use super::{startup, wide};
+use super::wide;
 use crate::icons::{self, Icon};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Theme {
     pub dark: bool,
+    pub scene: usize,
     pub high_contrast: bool,
     pub window: COLORREF,
     pub panel: COLORREF,
@@ -55,6 +56,7 @@ impl Theme {
             return unsafe {
                 Self {
                     dark: false,
+                    scene: 0,
                     high_contrast: true,
                     window: GetSysColor(COLOR_WINDOW),
                     panel: GetSysColor(COLOR_BTNFACE),
@@ -74,29 +76,27 @@ impl Theme {
             };
         }
 
-        let dark = match config["theme"].as_str() {
-            Some("dark") => true,
-            Some("light") => false,
-            _ => startup::dark_theme(),
-        };
-        let tone = |dark_color, light_color| rgb(if dark { dark_color } else { light_color });
+        let dark = crate::settings::dark_theme(config);
+        let scene = crate::seasons::index(config, dark);
+        let c = crate::seasons::COLORS[scene].map(rgb);
         Self {
             dark,
+            scene,
             high_contrast: false,
-            window: tone(0x282220, 0xfffaf4),
-            panel: tone(0x322925, 0xf7eee5),
-            input: tone(0x211b19, 0xffffff),
-            text: tone(0xfbf0e8, 0x2c201a),
-            muted: tone(0xd0b7a9, 0x644b3f),
-            line: tone(0x70594d, 0xd8c5ba),
-            accent: tone(0xffb87a, 0x91492c),
-            selection: tone(0x613a26, 0xfadbc8),
-            selection_text: tone(0xffddc2, 0x652d18),
-            hover: tone(0x47382f, 0xf0dfd0),
-            control_border: tone(0xaa8270, 0x967260),
-            primary_text: tone(0x2c201a, 0xfffaf4),
-            primary_hover: tone(0xffcb9d, 0x9e4b2d),
-            primary_pressed: tone(0xe99a60, 0x793a21),
+            window: c[0],
+            panel: c[1],
+            input: c[1],
+            text: c[2],
+            muted: c[3],
+            line: c[4],
+            accent: c[5],
+            selection: c[7],
+            selection_text: c[5],
+            hover: c[8],
+            control_border: c[4],
+            primary_text: c[6],
+            primary_hover: c[9],
+            primary_pressed: crate::seasons::blend(c[9], c[2], 38),
         }
     }
 
@@ -204,6 +204,15 @@ pub(super) fn fill(dc: HDC, rect: &RECT, color: COLORREF) {
 }
 
 pub(super) fn round_rect(dc: HDC, rect: RECT, radius: i32, fill: COLORREF, edge: Option<COLORREF>) {
+    if icons::frame(
+        dc,
+        rect,
+        radius,
+        Some(icons::rgb(fill)),
+        edge.map(icons::rgb),
+    ) {
+        return;
+    }
     unsafe {
         let brush = CreateSolidBrush(fill);
         let pen = edge.map_or_else(
@@ -277,4 +286,38 @@ pub(crate) fn draw_button_content(
         ink,
         DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
     );
+}
+
+// Keep Explorer's file browser, navigation and overwrite handling. Style only
+// the window frame of system dialogs activated on this thread while it is open.
+pub(crate) struct FileDialogFrame(windows_sys::Win32::UI::WindowsAndMessaging::HHOOK);
+impl FileDialogFrame {
+    pub(crate) fn install() -> Self {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        unsafe extern "system" fn activate(code: i32, w: usize, l: isize) -> isize {
+            unsafe {
+                if code == HCBT_ACTIVATE as i32 && GetClassLongW(w as HWND, GCW_ATOM) == 32770 {
+                    Theme::from_config(&crate::settings::load()).apply_caption(w as HWND);
+                }
+                CallNextHookEx(std::ptr::null_mut(), code, w, l)
+            }
+        }
+        unsafe {
+            Self(SetWindowsHookExW(
+                WH_CBT,
+                Some(activate),
+                std::ptr::null_mut(),
+                windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+            ))
+        }
+    }
+}
+impl Drop for FileDialogFrame {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx(self.0);
+            }
+        }
+    }
 }

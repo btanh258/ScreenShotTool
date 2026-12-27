@@ -7,6 +7,8 @@ mod editor;
 #[cfg(windows)]
 mod icons;
 #[cfg(windows)]
+mod seasons;
+#[cfg(windows)]
 mod settings;
 #[cfg(windows)]
 mod tray;

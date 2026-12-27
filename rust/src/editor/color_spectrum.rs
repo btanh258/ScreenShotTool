@@ -133,6 +133,10 @@ fn paint_bitmap(dc: HDC, area: Area, pixels: &[u32], rows: i32, corner: i32, edg
                 corner,
             );
             if !region.is_null() {
+                // Regions use device coordinates, unlike the body drawn below the title.
+                let mut origin = windows_sys::Win32::Foundation::POINT::default();
+                GetViewportOrgEx(dc, &mut origin);
+                OffsetRgn(region, origin.x, origin.y);
                 ExtSelectClipRgn(dc, region, RGN_AND);
                 DeleteObject(region);
             }

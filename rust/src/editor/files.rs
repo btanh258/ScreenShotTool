@@ -35,6 +35,7 @@ pub fn choose_save(owner: HWND, name: Option<&Path>) -> Result<Option<PathBuf>, 
         ..Default::default()
     };
     unsafe {
+        let _frame = crate::tray::theme::FileDialogFrame::install();
         if GetSaveFileNameW(&mut dialog) == 0 {
             let error = CommDlgExtendedError();
             return if error == 0 {

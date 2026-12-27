@@ -378,6 +378,7 @@ fn segment_hit(p: Point, a: Point, b: Point, radius: f32) -> bool {
 }
 
 pub struct Snapshot {
+    exported: bool,
     pub base: Rc<Raster>,
     pub items: Vec<Annotation>,
 }
@@ -392,6 +393,7 @@ impl Document {
         let base = Raster::from_rgba(image).ok_or("Ảnh quá lớn để mở trong trình chỉnh sửa.")?;
         Ok(Self {
             history: VecDeque::from([Snapshot {
+                exported: true,
                 base: Rc::new(base),
                 items: vec![],
             }]),
@@ -402,6 +404,14 @@ impl Document {
     pub fn current(&self) -> &Snapshot {
         &self.history[self.position]
     }
+    pub fn needs_export(&self) -> bool {
+        !self.current().exported
+    }
+
+    pub fn set_exported(&mut self, exported: bool) {
+        self.history[self.position].exported = exported;
+    }
+
     pub fn len(&self) -> usize {
         self.history.len()
     }
@@ -432,6 +442,7 @@ impl Document {
 
     pub fn commit(&mut self, items: Vec<Annotation>) {
         self.push(Snapshot {
+            exported: false,
             base: self.current().base.clone(),
             items,
         });
@@ -476,6 +487,7 @@ impl Document {
             item.move_by(-region.x, -region.y);
         }
         self.push(Snapshot {
+            exported: false,
             base: Rc::new(base),
             items,
         });
@@ -496,6 +508,7 @@ impl Document {
         }
         let base = Raster::from_bgra(image).ok_or_else(raster_error)?;
         self.push(Snapshot {
+            exported: false,
             base: Rc::new(base),
             items: self.current().items.clone(),
         });
@@ -534,6 +547,7 @@ impl Document {
         let transformed = operation.pixels(self.current().base.bgra());
         let base = Raster::from_bgra(transformed).ok_or_else(raster_error)?;
         self.push(Snapshot {
+            exported: false,
             base: Rc::new(base),
             items,
         });
@@ -545,6 +559,22 @@ impl Document {
 mod tests {
     use super::*;
     use image::Rgba;
+
+    #[test]
+    fn export_status_follows_history_not_just_position() {
+        assert!(super::super::graphics::initialize());
+        let mut doc = Document::new(RgbaImage::new(16, 16)).unwrap();
+        assert!(!doc.needs_export());
+        doc.set_exported(false);
+        doc.erase(Area::new(0., 0., 4., 4.)).unwrap();
+        assert!(doc.needs_export());
+        doc.set_exported(true);
+        assert!(doc.undo() && doc.needs_export());
+        assert!(doc.redo() && !doc.needs_export());
+        assert!(doc.undo());
+        doc.commit(vec![]);
+        assert!(doc.needs_export() && !doc.can_redo());
+    }
 
     #[test]
     fn history_shares_the_base_and_preserves_the_original_after_trimming() {

@@ -196,7 +196,10 @@ fn resource_identity(path: &Path) -> Option<Version> {
         (fixed.dwFileVersionLS >> 16) as u16,
     ]);
     let (languages, length) = query("\\VarFileInfo\\Translation")?;
-    for encoding in unsafe { std::slice::from_raw_parts(languages, length) }.chunks_exact(4) {
+    for encoding in unsafe { std::slice::from_raw_parts(languages, length) }
+        .as_chunks::<4>()
+        .0
+    {
         let language = u16::from_le_bytes([encoding[0], encoding[1]]);
         let codepage = u16::from_le_bytes([encoding[2], encoding[3]]);
         let key = format!("\\StringFileInfo\\{language:04x}{codepage:04x}\\OriginalFilename");
@@ -205,7 +208,9 @@ fn resource_identity(path: &Path) -> Option<Version> {
         {
             let original = unsafe { std::slice::from_raw_parts(original, length * 2) };
             let original = original
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|ch| u16::from_le_bytes([ch[0], ch[1]]));
             if original
                 .take_while(|&ch| ch != 0)

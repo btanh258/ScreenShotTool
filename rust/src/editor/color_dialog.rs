@@ -17,14 +17,15 @@ use super::color_model::{Hsv, parse_hex};
 use super::color_spectrum::{Drag, Spectrum};
 use super::document::{Area, point};
 use super::{PaintBuffer, graphics::contrasting_ink, read_text, screen_picker};
+use crate::tray::caption;
 use crate::{
     icons::{self, Icon},
     settings,
 };
 
 const CLASS: *const u16 = w!("ScreenShotTool.ColorDialog");
-const STYLE: u32 = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
-const EXTENDED: u32 = WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT;
+const STYLE: u32 = WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN;
+const EXTENDED: u32 = WS_EX_CONTROLPARENT;
 const WIDTH: i32 = 566;
 const HEIGHT: i32 = 534;
 const APPLY: i32 = 1;
@@ -220,6 +221,11 @@ impl Dialog {
                 return false;
             }
         }
+        let close = create(caption::CLOSE_ID, w!("BUTTON"), "Đóng", BS_OWNERDRAW as u32);
+        if close.is_null() {
+            return false;
+        }
+        caption::attach(close);
         true
     }
 
@@ -235,11 +241,22 @@ impl Dialog {
             unsafe {
                 SendMessageW(control, WM_SETFONT, fonts.heading as usize, 1);
             }
-            chrome::place(control, Some(self.area([x + pad, y + 10, w - pad - 5, 19])));
+            chrome::place(
+                control,
+                Some(self.area([x + pad, y + 10 + caption::HEIGHT, w - pad - 5, 19])),
+            );
         }
         for (id, _, rect) in BUTTONS {
-            chrome::place(self.get(id), Some(self.area(rect)));
+            let [x, y, w, h] = rect;
+            chrome::place(
+                self.get(id),
+                Some(self.area([x, y + caption::HEIGHT, w, h])),
+            );
         }
+        chrome::place(
+            self.get(caption::CLOSE_ID),
+            Some(self.area([WIDTH - 49, 7, 42, 40])),
+        );
         self.fonts.replace(fonts);
         self.invalidate();
     }
@@ -335,7 +352,7 @@ impl Dialog {
     fn command(&self, id: i32) {
         let hwnd = self.hwnd.get();
         match id {
-            CANCEL => unsafe {
+            CANCEL | caption::CLOSE_ID => unsafe {
                 DestroyWindow(hwnd);
             },
             APPLY if self.invalid.get().is_none() => {
@@ -432,6 +449,38 @@ impl Dialog {
 
     fn paint(&self, dc: HDC) {
         let t = self.theme;
+        let h = caption::HEIGHT;
+        fill(dc, self.area([0, 0, WIDTH, h]), t.window);
+        if !t.high_contrast {
+            crate::seasons::art(
+                dc,
+                box_rect(self.area([0, 0, WIDTH - 50, h])),
+                t.scene,
+                0,
+                (260. * self.scale.get()) as i32,
+                t.window,
+            );
+        }
+        text(
+            dc,
+            self.area([22, 0, 230, h]),
+            "Chọn màu",
+            self.fonts.borrow().title,
+            t.text,
+            DT_LEFT,
+        );
+        let offset = (h as f32 * self.scale.get()).round() as i32;
+        unsafe {
+            let saved = SaveDC(dc);
+            SetViewportOrgEx(dc, 0, offset, null_mut());
+            self.paint_body(dc);
+            RestoreDC(dc, saved);
+        }
+        fill(dc, self.area([0, h - 1, WIDTH, 1]), t.line);
+    }
+
+    fn paint_body(&self, dc: HDC) {
+        let t = self.theme;
         let hsv = self.current.get();
         let rgb = hsv.rgb();
         let fonts = self.fonts.borrow();
@@ -504,7 +553,14 @@ impl Dialog {
                 if c == rgb {
                     outline(dc, rect.inflate(2. * s), t.accent, px(13.));
                     let ink = contrasting_ink(c);
-                    icons::draw(dc, Icon::Check, box_rect(rect), px(17.), ink, ink);
+                    icons::draw(
+                        dc,
+                        Icon::Season(t.scene / 2),
+                        box_rect(rect),
+                        px(17.),
+                        ink,
+                        ink,
+                    );
                 }
             } else {
                 rounded(dc, rect, t.panel, t.line, px(10.));
@@ -519,6 +575,16 @@ impl Dialog {
         let dc = item.hDC;
         let area = chrome::rect_area(item.rcItem);
         let id = item.CtlID as i32;
+        if id == caption::CLOSE_ID {
+            caption::close(
+                item,
+                self.scale.get(),
+                colorref(t.window),
+                colorref(t.text),
+                t.high_contrast,
+            );
+            return;
+        }
         let Some((_, label, _)) = BUTTONS.iter().find(|(n, _, _)| *n == id) else {
             return;
         };
@@ -600,7 +666,7 @@ fn geometry(monitor: HMONITOR, requested: u32, anchor: RECT, center: bool) -> (u
     let size = |dpi: u32| {
         let mut r = RECT {
             right: WIDTH * dpi as i32 / 96,
-            bottom: HEIGHT * dpi as i32 / 96,
+            bottom: (HEIGHT + caption::HEIGHT) * dpi as i32 / 96,
             ..Default::default()
         };
         unsafe {
@@ -756,6 +822,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 return DefWindowProcW(hwnd, msg, w, l);
             }
+            WM_NCHITTEST => {
+                return caption::hit(
+                    hwnd,
+                    l,
+                    (caption::HEIGHT as f32 * dialog.scale.get()).round() as i32,
+                );
+            }
             WM_CLOSE => dialog.command(CANCEL),
             WM_ERASEBKGND => return 1,
             WM_PAINT => dialog.paint_buffered(),
@@ -766,7 +839,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     GetCursorPos(&mut pos);
                     ScreenToClient(hwnd, &mut pos);
                     let x = pos.x as f32 / dialog.scale.get();
-                    let y = pos.y as f32 / dialog.scale.get();
+                    let y = pos.y as f32 / dialog.scale.get() - caption::HEIGHT as f32;
                     let cursor = if Drag::hit(x, y).is_some() {
                         IDC_CROSS
                     } else if dialog.color_at(x, y).is_some() {
@@ -827,7 +900,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP => {
                 let s = dialog.scale.get();
                 let x = l as i16 as f32 / s;
-                let y = (l >> 16) as i16 as f32 / s;
+                let y = (l >> 16) as i16 as f32 / s - caption::HEIGHT as f32;
                 if msg == WM_LBUTTONDOWN || dialog.drag.get().is_some() {
                     dialog.mouse(x, y, msg == WM_LBUTTONDOWN);
                 }

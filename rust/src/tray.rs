@@ -1,5 +1,6 @@
+pub(crate) mod caption;
 mod dialogs;
-mod menu;
+pub(crate) mod menu;
 mod menu_capture;
 mod shortcut;
 mod startup;
@@ -42,6 +43,8 @@ const CAPTURE_TIMER: usize = 1;
 const NOTIFICATION_TIMER: usize = 2;
 const MENU_FRAME_TIMER: usize = 3;
 const POPUP_TIMER: usize = 4;
+const SEASON_TIMER: usize = 5;
+const REFRESH_TRAY: u32 = WM_APP + 4;
 
 struct Delay {
     deadline: Instant,
@@ -57,6 +60,7 @@ thread_local! {
     static IN_MENU: Cell<bool> = const { Cell::new(false) };
     static MENU_SHOT: Cell<Option<capture::Frame>> = const { Cell::new(None) };
     static DELAY: RefCell<Option<Delay>> = const { RefCell::new(None) };
+    static TRAY_STYLE:Cell<Option<(usize,i32)>>=const{Cell::new(None)};
     static ICON_ADDED: Cell<bool> = const { Cell::new(false) };
     static ICON_ATTEMPTS: Cell<u8> = const { Cell::new(0) };
     static READY: Cell<bool> = const { Cell::new(false) };
@@ -94,8 +98,16 @@ fn icon(small: bool) -> HICON {
 }
 
 pub(crate) fn message(owner: HWND, title: &str, text: &str) {
-    let flags = MB_OK | MB_ICONWARNING | if owner.is_null() { MB_SETFOREGROUND } else { 0 };
-    unsafe { MessageBoxW(owner, wide(text).as_ptr(), wide(title).as_ptr(), flags) };
+    dialogs::prompt(dialogs::Prompt::Message, owner, title, text);
+}
+
+pub(crate) fn confirm_update(body: &str) -> bool {
+    dialogs::prompt(
+        dialogs::Prompt::Update,
+        null_mut(),
+        "Có bản cập nhật mới",
+        body,
+    )
 }
 
 pub(crate) fn run(open: Option<PathBuf>) -> Result<(), String> {
@@ -133,6 +145,7 @@ pub(crate) fn run(open: Option<PathBuf>) -> Result<(), String> {
         WINDOW.set(hwnd);
         TASKBAR_CREATED.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
         OPEN_ON_START.replace(open);
+        SetTimer(hwnd, SEASON_TIMER, crate::seasons::until_midnight(), None);
         ICON_ADDED.set(add_icon(hwnd));
         if !ICON_ADDED.get() {
             SetTimer(hwnd, NOTIFICATION_TIMER, 500, None);
@@ -177,19 +190,57 @@ fn copy_notification<const N: usize>(buffer: &mut [u16; N], value: &str) {
 }
 
 fn add_icon(hwnd: HWND) -> bool {
-    let mut data = notification(hwnd);
-    data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
-    data.uCallbackMessage = TRAY_MESSAGE;
-    data.hIcon = icon(true);
-    copy_notification(&mut data.szTip, "Công cụ Chụp màn hình");
-    unsafe {
-        if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
-            return false;
+    publish_icon(hwnd, true)
+}
+
+pub(super) fn refresh_theme() {
+    let hwnd = WINDOW.get();
+    if !hwnd.is_null() {
+        unsafe {
+            PostMessageW(hwnd, REFRESH_TRAY, 0, 0);
         }
-        data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-        Shell_NotifyIconW(NIM_SETVERSION, &data);
     }
-    true
+}
+
+// Explorer copies HICON on success. Load only the current size and release it
+// immediately. The app and taskbar continue to use the main application icon.
+fn publish_icon(hwnd: HWND, add: bool) -> bool {
+    let config = settings::load();
+    let scene = crate::seasons::index(&config, settings::dark_theme(&config));
+    let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
+    if !add && TRAY_STYLE.get() == Some((scene, size)) {
+        return true;
+    }
+    let mut data = notification(hwnd);
+    data.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP | NIF_MESSAGE;
+    data.uCallbackMessage = TRAY_MESSAGE;
+    copy_notification(
+        &mut data.szTip,
+        &format!("ScreenShotTool · {}", crate::seasons::NAMES[scene / 2]),
+    );
+    unsafe {
+        let handle = LoadImageW(
+            module(),
+            std::ptr::without_provenance(100 + scene),
+            IMAGE_ICON,
+            size,
+            size,
+            0,
+        );
+        data.hIcon = if handle.is_null() { icon(true) } else { handle };
+        let ok = Shell_NotifyIconW(if add { NIM_ADD } else { NIM_MODIFY }, &data) != 0;
+        if !handle.is_null() {
+            DestroyIcon(handle);
+        }
+        if ok {
+            TRAY_STYLE.set(Some((scene, size)));
+            if add {
+                data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+                Shell_NotifyIconW(NIM_SETVERSION, &data);
+            }
+        }
+        ok
+    }
 }
 
 fn signal_ready() {
@@ -218,6 +269,23 @@ fn retry_icon(hwnd: HWND) {
 }
 
 fn balloon(hwnd: HWND, text: &str, flags: u32) {
+    let body = text.to_owned();
+    let title = if flags == NIIF_INFO {
+        "Khởi động cùng Windows"
+    } else {
+        "Thông báo"
+    };
+    // A transient tip must not block tray startup or its message loop.
+    if std::thread::Builder::new()
+        .name("screenshot-tip".into())
+        .spawn(move || {
+            dialogs::prompt(dialogs::Prompt::Tip, null_mut(), title, &body);
+        })
+        .is_ok()
+    {
+        return;
+    }
+
     let mut data = notification(hwnd);
     data.uFlags = NIF_INFO;
     data.dwInfoFlags = flags;
@@ -259,6 +327,10 @@ pub(crate) fn edit_shortcuts(owner: HWND) {
     }
 }
 
+pub(crate) fn appearance(owner: HWND) {
+    dialogs::show(dialogs::Page::Appearance, owner);
+}
+
 pub(crate) fn show_about(owner: HWND) {
     dialogs::show(dialogs::Page::About, owner);
 }
@@ -280,6 +352,7 @@ pub(crate) fn choose_image(owner: HWND) -> Option<PathBuf> {
         Flags: OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
         ..Default::default()
     };
+    let _frame = theme::FileDialogFrame::install();
     if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
         return None;
     }
@@ -288,12 +361,38 @@ pub(crate) fn choose_image(owner: HWND) -> Option<PathBuf> {
 }
 
 pub(crate) fn load_image(path: &Path) -> Result<image::RgbaImage, String> {
-    image::ImageReader::open(path)
+    let decoder = image::ImageReader::open(path)
         .and_then(image::ImageReader::with_guessed_format)
         .map_err(|error| error.to_string())?
-        .decode()
-        .map(|image| image.into_rgba8())
-        .map_err(|error| error.to_string())
+        .into_decoder()
+        .map_err(|error| error.to_string())?;
+    decode_image(decoder)
+}
+
+pub(crate) fn decode_image(
+    mut decoder: impl image::ImageDecoder,
+) -> Result<image::RgbaImage, String> {
+    let (width, height) = decoder.dimensions();
+    let mut limits = image::Limits::default();
+    limits
+        .reserve(
+            decoder.total_bytes().max(
+                u64::from(width)
+                    .saturating_mul(u64::from(height))
+                    .saturating_mul(4),
+            ),
+        )
+        .map_err(|error| error.to_string())?;
+    decoder
+        .set_limits(limits)
+        .map_err(|error| error.to_string())?;
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut decoded =
+        image::DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
+    decoded.apply_orientation(orientation);
+    Ok(decoded.into_rgba8())
 }
 
 fn open_image(owner: HWND, path: &Path) {
@@ -443,7 +542,13 @@ fn show_menu(hwnd: HWND, point: POINT) {
             }
         }
         menu::CLEAR => {
-            if let Err(error) = settings::clear_history() {
+            if dialogs::prompt(
+                dialogs::Prompt::Clear,
+                hwnd,
+                "Xóa lịch sử ảnh?",
+                "Ảnh trong lịch sử chụp sẽ bị xóa vĩnh viễn.\r\nẢnh bạn đã lưu ở thư mục khác vẫn được giữ lại.",
+            ) && let Err(error) = settings::clear_history()
+            {
                 message(hwnd, "Không xóa được lịch sử ảnh", &error);
             }
         }
@@ -451,8 +556,13 @@ fn show_menu(hwnd: HWND, point: POINT) {
             updates::check(hwnd);
         }
         menu::ABOUT => show_about(hwnd),
+        menu::EDITOR => {
+            if let Err(error) = editor::show_from_tray() {
+                message(hwnd, "Không thể mở trình chỉnh sửa", &error);
+            }
+        }
         menu::EXIT => {
-            unsafe { DestroyWindow(hwnd) };
+            unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
         }
         id if id >= menu::RECENT => {
             if let Some(path) = recent.get((id - menu::RECENT) as usize) {
@@ -491,25 +601,81 @@ unsafe extern "system" fn window_proc(hwnd: HWND, command: u32, w: WPARAM, l: LP
         WM_TIMER if w == NOTIFICATION_TIMER => retry_icon(hwnd),
         WM_TIMER if w == MENU_FRAME_TIMER => menu_capture::expire(),
         WM_TIMER if w == POPUP_TIMER => menu_capture::popup_tick(),
-        WM_DISPLAYCHANGE => menu_capture::clear_popup(),
+        WM_DISPLAYCHANGE => {
+            menu_capture::clear_popup();
+            refresh_theme();
+        }
+        WM_TIMER if w == SEASON_TIMER => {
+            unsafe {
+                SetTimer(hwnd, SEASON_TIMER, crate::seasons::until_midnight(), None);
+            }
+            refresh_theme();
+        }
+        WM_TIMECHANGE | WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DPICHANGED => {
+            unsafe {
+                SetTimer(hwnd, SEASON_TIMER, crate::seasons::until_midnight(), None);
+            }
+            refresh_theme();
+        }
+        REFRESH_TRAY if ICON_ADDED.get() => {
+            if !publish_icon(hwnd, false) {
+                ICON_ADDED.set(false);
+                ICON_ATTEMPTS.set(0);
+                unsafe {
+                    SetTimer(hwnd, NOTIFICATION_TIMER, 500, None);
+                }
+            }
+        }
         ALT_RELEASED => menu_capture::released(),
         WM_HOTKEY if w == CAPTURE_KEY as usize => capture_hotkey(hwnd),
         WM_HOTKEY if w == CANCEL_KEY as usize => finish_delay(hwnd),
         WM_DESTROY => {
+            editor::flush_preferences();
             menu_capture::configure(false);
             finish_delay(hwnd);
             WINDOW.set(null_mut());
             unsafe {
                 UnregisterHotKey(hwnd, CAPTURE_KEY);
                 KillTimer(hwnd, NOTIFICATION_TIMER);
+                KillTimer(hwnd, SEASON_TIMER);
                 Shell_NotifyIconW(NIM_DELETE, &notification(hwnd));
                 PostQuitMessage(0);
             }
         }
         other if other != 0 && other == TASKBAR_CREATED.get() => {
+            ICON_ATTEMPTS.set(0);
+            // Explorer may broadcast TaskbarCreated before it can accept icons.
+            unsafe {
+                SetTimer(hwnd, NOTIFICATION_TIMER, 500, None);
+            }
             retry_icon(hwnd);
         }
         _ => return unsafe { DefWindowProcW(hwnd, command, w, l) },
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use image::ImageEncoder;
+
+    #[test]
+    fn phone_photo_is_opened_in_display_orientation() {
+        let mut jpeg = Vec::new();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut jpeg);
+        // Little-endian TIFF IFD containing Orientation = 6 (90 degrees clockwise).
+        encoder
+            .set_exif_metadata(vec![
+                73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+            ])
+            .unwrap();
+        encoder
+            .encode(&[128; 8 * 16 * 3], 8, 16, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let path = std::env::temp_dir().join(format!("sst-exif-{}.jpg", std::process::id()));
+        crate::settings::preserve_file(&path, &jpeg).unwrap();
+        let result = super::load_image(&path);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(result.unwrap().dimensions(), (16, 8));
+    }
 }

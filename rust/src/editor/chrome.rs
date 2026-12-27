@@ -28,6 +28,9 @@ pub enum Action {
     Theme,
     Inspector,
     About,
+    Minimize,
+    Maximize,
+    CloseWindow,
     Shortcuts,
     ClosePanel,
     Undo,
@@ -107,6 +110,9 @@ const ACTIONS: &[Action] = &[
     Action::Transform(Transform::FlipVertical),
     Action::Transform(Transform::RotateLeft),
     Action::Transform(Transform::RotateRight),
+    Action::Minimize,
+    Action::Maximize,
+    Action::CloseWindow,
 ];
 
 const FIRST_BUTTON: usize = 1000;
@@ -131,7 +137,7 @@ const PANEL_GAP: f32 = 6.0;
 const PANEL_FIELD_WIDTH: f32 = 46.0;
 const PANEL_FIELD_INSET: f32 = 4.0;
 const PANEL_SWATCH: f32 = 36.0;
-const STROKE_INSET: f32 = 12.0;
+const STROKE_INSET: f32 = 17.0;
 
 pub fn stroke_inset(scale: f32) -> f32 {
     STROKE_INSET * scale
@@ -176,8 +182,11 @@ pub fn label(action: Action) -> &'static str {
         Action::Save => "Lưu",
         Action::Copy => "Sao chép",
         Action::Pin => "Ghim",
-        Action::Theme => "Đổi giao diện sáng / tối",
+        Action::Theme => "Giao diện · Chủ đề và chế độ màu",
         Action::Inspector => "Bảng thuộc tính",
+        Action::Minimize => "Thu nhỏ",
+        Action::Maximize => "Phóng to / Khôi phục",
+        Action::CloseWindow => "Đóng cửa sổ",
         Action::About => "Thông tin và phím tắt",
         Action::Shortcuts => "Phím tắt",
         Action::ClosePanel => "Đóng bảng thuộc tính",
@@ -231,7 +240,7 @@ fn hint(action: Action) -> String {
     }
 }
 
-fn symbol(action: Action, dark: bool) -> Option<Icon> {
+fn symbol(action: Action, scene: usize) -> Option<Icon> {
     Some(match action {
         Action::Tool(tool) => match tool {
             Tool::Select => Icon::Select,
@@ -249,10 +258,12 @@ fn symbol(action: Action, dark: bool) -> Option<Icon> {
         Action::Save => Icon::Save,
         Action::Copy => Icon::Copy,
         Action::Pin => Icon::Pin,
-        Action::Theme if dark => Icon::Sun,
-        Action::Theme => Icon::Moon,
+        Action::Theme => Icon::Season(scene / 2),
         Action::Inspector => Icon::Inspector,
         Action::About => Icon::Info,
+        Action::Minimize => Icon::Minus,
+        Action::Maximize => Icon::Maximize,
+        Action::CloseWindow => Icon::Close,
         Action::Shortcuts => Icon::Shortcuts,
         Action::ClosePanel => Icon::Close,
         Action::Undo => Icon::Undo,
@@ -274,9 +285,10 @@ fn symbol(action: Action, dark: bool) -> Option<Icon> {
     })
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
     pub dark: bool,
+    pub scene: usize,
     pub high_contrast: bool,
     pub window: u32,
     pub panel: u32,
@@ -299,7 +311,14 @@ pub struct Theme {
 }
 
 impl Theme {
+    #[cfg(test)]
     pub fn new(dark: bool) -> Self {
+        Self::from_config(&serde_json::json!({"theme":if dark{"dark"}else{"light"}}))
+    }
+    pub fn from_config(config: &serde_json::Value) -> Self {
+        let dark = crate::settings::dark_theme(config);
+        let scene = crate::seasons::index(config, dark);
+        let c = crate::seasons::COLORS[scene];
         let mut contrast = HIGHCONTRASTW {
             cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
             ..Default::default()
@@ -313,36 +332,35 @@ impl Theme {
             );
         }
         let high_contrast = contrast.dwFlags & HCF_HIGHCONTRASTON != 0;
-        let color = |dark_tone, light_tone, system| {
+        let color = |tone, system| {
             if high_contrast {
                 rgb(unsafe { GetSysColor(system) })
-            } else if dark {
-                dark_tone
             } else {
-                light_tone
+                tone
             }
         };
         Self {
             dark,
             high_contrast,
-            window: color(0x25211f, 0xfffaf5, COLOR_WINDOW),
-            panel: color(0x2d2724, 0xf9f1e8, COLOR_WINDOW),
-            input: color(0x302925, 0xfffcf9, COLOR_WINDOW),
-            stage: color(0x1a1715, 0xe9e0d7, COLOR_WINDOW),
-            text: color(0xfbf0e8, 0x2c201a, COLOR_WINDOWTEXT),
-            muted: color(0xcab3a5, 0x685045, COLOR_WINDOWTEXT),
-            line: color(0x57463e, 0xdccbc0, COLOR_WINDOWTEXT),
-            accent: color(0xffb87d, 0x984d2d, COLOR_HIGHLIGHT),
-            selected: color(0x543627, 0xf5ddcc, COLOR_HIGHLIGHT),
-            selected_text: color(0xffdfc6, 0x743719, COLOR_HIGHLIGHTTEXT),
-            hover: color(0x41342d, 0xf4e8dd, COLOR_HIGHLIGHT),
-            pressed: color(0x513c31, 0xeedace, COLOR_HIGHLIGHT),
-            control_edge: color(0x665046, 0xd6c4b8, COLOR_WINDOWTEXT),
-            disabled: color(0x9d8679, 0x927f75, COLOR_GRAYTEXT),
-            primary: color(0xf2a465, 0x964323, COLOR_HIGHLIGHT),
-            primary_text: color(0x25170f, 0xffffff, COLOR_HIGHLIGHTTEXT),
-            primary_hover: color(0xffb57c, 0xa24a2a, COLOR_HIGHLIGHT),
-            primary_pressed: color(0xe99756, 0x7c351b, COLOR_HIGHLIGHT),
+            scene,
+            window: color(c[0], COLOR_WINDOW),
+            panel: color(c[1], COLOR_WINDOW),
+            input: color(c[1], COLOR_WINDOW),
+            stage: color(c[0], COLOR_WINDOW),
+            text: color(c[2], COLOR_WINDOWTEXT),
+            muted: color(c[3], COLOR_WINDOWTEXT),
+            line: color(c[4], COLOR_WINDOWTEXT),
+            accent: color(c[5], COLOR_HIGHLIGHT),
+            selected: color(c[7], COLOR_HIGHLIGHT),
+            selected_text: color(c[5], COLOR_HIGHLIGHTTEXT),
+            hover: color(c[8], COLOR_HIGHLIGHT),
+            pressed: color(c[7], COLOR_HIGHLIGHT),
+            control_edge: color(c[4], COLOR_WINDOWTEXT),
+            disabled: color(c[3], COLOR_GRAYTEXT),
+            primary: color(c[5], COLOR_HIGHLIGHT),
+            primary_text: color(c[6], COLOR_HIGHLIGHTTEXT),
+            primary_hover: color(c[9], COLOR_HIGHLIGHT),
+            primary_pressed: color(c[9], COLOR_HIGHLIGHT),
         }
     }
 
@@ -419,9 +437,9 @@ pub fn visible(dc: HDC, area: Area) -> bool {
 
 pub fn fill(dc: HDC, area: Area, color: u32) {
     unsafe {
-        let brush = CreateSolidBrush(colorref(color));
-        FillRect(dc, &box_rect(area), brush);
-        DeleteObject(brush);
+        let previous = SetDCBrushColor(dc, colorref(color));
+        FillRect(dc, &box_rect(area), GetStockObject(DC_BRUSH));
+        SetDCBrushColor(dc, previous);
     }
 }
 
@@ -430,6 +448,9 @@ pub(super) fn rounded(dc: HDC, area: Area, background: u32, edge: u32, radius: i
         return;
     }
     unsafe {
+        if crate::icons::frame(dc, box_rect(area), radius / 2, Some(background), Some(edge)) {
+            return;
+        }
         let brush = CreateSolidBrush(colorref(background));
         let pen = CreatePen(PS_SOLID, 1, colorref(edge));
         let last_brush = SelectObject(dc, brush);
@@ -448,6 +469,9 @@ pub(super) fn outline(dc: HDC, area: Area, edge: u32, radius: i32) {
         return;
     }
     unsafe {
+        if crate::icons::frame(dc, box_rect(area), radius / 2, None, Some(edge)) {
+            return;
+        }
         let pen = CreatePen(PS_SOLID, 1, colorref(edge));
         let previous_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
         let previous_pen = SelectObject(dc, pen);
@@ -559,7 +583,25 @@ pub struct Button {
     hint: Vec<u16>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CopyFeedback {
+    Idle,
+    Copied,
+    Retry,
+}
+
+impl CopyFeedback {
+    fn caption(self) -> &'static str {
+        match self {
+            Self::Idle => label(Action::Copy),
+            Self::Copied => "Đã chép",
+            Self::Retry => "Thử lại",
+        }
+    }
+}
+
 pub struct Chrome {
+    copy_feedback: CopyFeedback,
     pub layout: Layout,
     pub fonts: Fonts,
     pub scale: f32,
@@ -665,6 +707,7 @@ impl Chrome {
             let horizontal = create(w!("SCROLLBAR"), null(), SBS_HORZ as u32, SCROLL_X);
             let vertical = create(w!("SCROLLBAR"), null(), SBS_VERT as u32, SCROLL_Y);
             Self {
+                copy_feedback: CopyFeedback::Idle,
                 layout: Layout::default(),
                 fonts: Fonts::new(scale),
                 scale,
@@ -690,6 +733,19 @@ impl Chrome {
         }
     }
 
+    pub(super) fn set_copy_feedback(&mut self, feedback: CopyFeedback) {
+        if self.copy_feedback == feedback {
+            return;
+        }
+        self.copy_feedback = feedback;
+        if let Some(button) = self.buttons.iter().find(|b| b.action == Action::Copy) {
+            unsafe {
+                SetWindowTextW(button.hwnd, wide(feedback.caption()).as_ptr());
+                InvalidateRect(button.hwnd, null(), 0);
+            }
+        }
+    }
+
     pub fn resize_dpi(&mut self, dpi: u32) {
         self.scale = dpi.max(96) as f32 / 96.0;
         let fonts = Fonts::new(self.scale);
@@ -700,14 +756,23 @@ impl Chrome {
     }
 
     pub fn theme_scrollbars(&self, theme: Theme) {
-        let style = if theme.dark && !theme.high_contrast {
-            w!("DarkMode_Explorer")
-        } else {
-            null()
-        };
         for scroll in [self.dock_scroll, self.horizontal, self.vertical] {
             unsafe {
-                SetWindowTheme(scroll, style, null());
+                // UxTheme animates native hover colours directly onto the
+                // control, even after our WM_PAINT has finished. Disable that
+                // renderer only for the three owner-painted scrollbars.
+                BufferedPaintStopAllAnimations(scroll);
+                if theme.high_contrast {
+                    windows_sys::Win32::UI::Shell::RemoveWindowSubclass(
+                        scroll,
+                        Some(scroll_proc),
+                        2,
+                    );
+                    SetWindowTheme(scroll, null(), null());
+                } else if SetWindowSubclass(scroll, Some(scroll_proc), 2, theme.scene) != 0 {
+                    SetWindowTheme(scroll, w!(""), w!(""));
+                }
+                InvalidateRect(scroll, null(), 0);
             }
         }
     }
@@ -739,17 +804,22 @@ impl Chrome {
                 lower,
             )),
             drawer: !wide && drawer,
-            header_labels: width >= 800.0 * s,
+            header_labels: width >= 1080.0 * s,
         };
-        self.place_children();
+        self.place_children(None);
     }
 
-    fn place_children(&mut self) {
+    fn place_children(&mut self, scroll_only: Option<bool>) {
         let s = self.scale;
         let l = &self.layout;
         let mut placements = Vec::new();
         let full = l.header_labels;
-        let mut right = l.all.width - 12.0 * s;
+        let mut right = l.all.width - 7.0 * s;
+        for action in [Action::CloseWindow, Action::Maximize, Action::Minimize] {
+            right -= 42.0 * s;
+            placements.push((action, Area::new(right, 13. * s, 42. * s, 40. * s)));
+        }
+        right -= 17. * s;
         for (action, width) in [
             (Action::About, HEADER_BUTTON),
             (Action::Inspector, HEADER_BUTTON),
@@ -961,6 +1031,11 @@ impl Chrome {
             fits(body, area).then_some(area)
         };
         for button in &self.buttons {
+            match scroll_only {
+                Some(true) if rail_row(button.action).is_none() => continue,
+                Some(false) if self.panel_target(button.hwnd).is_none() => continue,
+                _ => {}
+            }
             place(
                 button.hwnd,
                 placements
@@ -969,6 +1044,9 @@ impl Chrome {
                     .map(|(_, area)| *area)
                     .or_else(|| panel_placement(button.hwnd)),
             );
+        }
+        if scroll_only == Some(true) {
+            return;
         }
         let width_rect = panel_placement(self.width_input);
         let size = |area: Option<Area>| area.map(|area| (area.width, area.height));
@@ -980,6 +1058,12 @@ impl Chrome {
         );
         if arrange_width && width_rect.is_some() {
             self.center_width_input();
+        }
+        if width_rect.is_some() && scroll_only.is_none() {
+            // EDIT can erase its padding synchronously during layout, when
+            // the parent cannot yet answer WM_CTLCOLOREDIT. Repaint the
+            // whole field once layout returns, including the top inset.
+            unsafe { InvalidateRect(self.width_input, null(), 1) };
         }
         place(self.dock_scroll, dock_scroll);
     }
@@ -1034,13 +1118,19 @@ impl Chrome {
         }
     }
 
-    pub fn scroll(&mut self, position: i32, rail: bool) {
-        if rail {
-            self.rail_scroll = position.clamp(0, self.rail_max);
+    pub fn scroll(&mut self, position: i32, rail: bool) -> bool {
+        let (slot, max) = if rail {
+            (&mut self.rail_scroll, self.rail_max)
         } else {
-            self.panel_scroll = position.clamp(0, self.panel_max);
+            (&mut self.panel_scroll, self.panel_max)
+        };
+        let next = position.clamp(0, max);
+        if *slot == next {
+            return false;
         }
-        self.place_children();
+        *slot = next;
+        self.place_children(Some(rail));
+        true
     }
 
     pub fn tab(&mut self, parent: HWND, backwards: bool) -> bool {
@@ -1121,6 +1211,42 @@ impl Chrome {
         }
     }
 
+    fn update_width_text(&self, width: i32) {
+        unsafe {
+            let label_text = wide(&width.to_string());
+            let mut field = [0u16; 8];
+            GetWindowTextW(self.width_input, field.as_mut_ptr(), 8);
+            if !field.starts_with(&label_text) {
+                SetWindowTextW(self.width_input, label_text.as_ptr());
+            }
+        }
+    }
+    pub fn refresh_width(&self, width: i32, undo: bool, redo: bool) {
+        unsafe {
+            self.update_width_text(width);
+            for button in &self.buttons {
+                let enabled = match button.action {
+                    Action::Stroke => {
+                        InvalidateRect(button.hwnd, null(), 0);
+                        continue;
+                    }
+                    Action::WidthDown => width > 1,
+                    Action::WidthUp => width < 50,
+                    Action::Undo => undo,
+                    Action::Redo => redo,
+                    _ => continue,
+                };
+                if (IsWindowEnabled(button.hwnd) != 0) != enabled {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
+                        button.hwnd,
+                        enabled as i32,
+                    );
+                    InvalidateRect(button.hwnd, null(), 0);
+                }
+            }
+        }
+    }
+
     pub fn refresh(
         &self,
         can_undo: bool,
@@ -1130,15 +1256,11 @@ impl Chrome {
         text_background: bool,
     ) {
         unsafe {
-            let label_text = wide(&width.to_string());
-            let mut field = [0u16; 8];
-            GetWindowTextW(self.width_input, field.as_mut_ptr(), field.len() as i32);
-            if !field.starts_with(&label_text) {
-                SetWindowTextW(self.width_input, label_text.as_ptr());
-            }
+            self.update_width_text(width);
             for button in &self.buttons {
                 let enabled = match button.action {
                     Action::Undo => can_undo,
+
                     Action::Redo => can_redo,
                     Action::WidthDown => width > 1,
                     Action::WidthUp => width < 50,
@@ -1166,28 +1288,108 @@ impl Chrome {
         }
     }
 
-    pub fn chrome_text(
-        &self,
-        dc: HDC,
-        theme: Theme,
-        title: &str,
-        history: &str,
-        zoom: &str,
-        status: (&str, &str),
-    ) {
+    pub fn chrome_text(&self, dc: HDC, theme: Theme, title: &str, history: &str, zoom: &str) {
         let l = &self.layout;
         let s = self.scale;
+        fill(
+            dc,
+            Area::new(l.all.width - 142. * s, 21. * s, s, 24. * s),
+            theme.line,
+        );
         if visible(dc, self.header_divider) {
             fill(dc, self.header_divider, theme.line);
         }
-        text(
-            dc,
-            self.header_title,
-            title,
-            self.fonts.title,
-            theme.text,
-            DT_LEFT,
-        );
+        let label = self.header_title;
+        if visible(dc, l.header) {
+            let old = unsafe { SelectObject(dc, self.fonts.title) };
+            let measure = |value: &str| {
+                let chars = wide(value);
+                let mut sz = Default::default();
+                unsafe {
+                    GetTextExtentPoint32W(dc, chars.as_ptr(), chars.len() as i32 - 1, &mut sz);
+                }
+                sz.cx as f32
+            };
+            let width = measure(title);
+            let mut caption = std::borrow::Cow::Borrowed(title);
+            if width > label.width {
+                // Prefer the timestamp and the trailing identifier/extension on narrow windows.
+                let count = title.chars().count();
+                let offsets: Vec<_> = title
+                    .char_indices()
+                    .map(|(i, _)| i)
+                    .chain(std::iter::once(title.len()))
+                    .collect();
+                let mut left = 0;
+                let mut right = count;
+                while left < right {
+                    let keep = (left + right).div_ceil(2);
+                    let trailing = (keep / 3).clamp(1, 12);
+                    let split = offsets[keep - trailing];
+                    let tail = offsets[count - trailing];
+                    let value = format!("{}…{}", &title[..split], &title[tail..]);
+                    if measure(&value) <= label.width - 2. {
+                        caption = std::borrow::Cow::Owned(value);
+                        left = keep;
+                    } else {
+                        right = keep - 1;
+                    }
+                }
+            }
+            unsafe {
+                SelectObject(dc, old);
+            }
+            if !theme.high_contrast && label.width > 90. * s {
+                let area = Area::new(0., 0., label.right() + 5. * s, label.height - s);
+                let fade = (width.min(label.width) * 1.32 + 35. * s)
+                    .max(320. * s)
+                    .min(label.width * 1.35);
+                crate::seasons::art(
+                    dc,
+                    box_rect(area),
+                    theme.scene,
+                    0,
+                    fade as i32,
+                    theme.window,
+                );
+            }
+            text(dc, label, &caption, self.fonts.title, theme.text, DT_LEFT);
+        }
+        if !theme.high_contrast {
+            let room = l.rail.height - (SHORTCUT_ROW + TOOL_ROW_HEIGHT + RAIL_PADDING) * s;
+            if room > 78. * s {
+                let width = (l.rail.width - 2. * s).min(room * 1.1);
+                let art = Area::new(
+                    l.rail.x + (l.rail.width - width) * 0.5,
+                    l.rail.bottom() - room,
+                    width,
+                    room,
+                );
+                crate::seasons::panel(
+                    dc,
+                    box_rect(art),
+                    theme.scene,
+                    crate::seasons::Panel::Rail,
+                    theme.panel,
+                );
+            }
+            if let Some(panel) = l.dock {
+                let top = self.panel_note.bottom() + 2. * s;
+                let room = panel.bottom() - top;
+                if room > 66. * s && self.panel_max == 0 {
+                    let mut art = box_rect(panel);
+                    art.left += s.round() as i32;
+                    art.top = top.round() as i32;
+                    crate::seasons::panel(
+                        dc,
+                        art,
+                        theme.scene,
+                        crate::seasons::Panel::Inspector,
+                        theme.panel,
+                    );
+                }
+            }
+        }
         for row in [EDIT_GROUP_END, SHORTCUT_ROW - RAIL_GROUP_GAP] {
             let divider = Area::new(
                 15.0 * s,
@@ -1285,6 +1487,11 @@ impl Chrome {
                 RestoreDC(dc, -1);
             }
         }
+    }
+
+    pub fn status_text(&self, dc: HDC, theme: Theme, hint: &str, metrics: &str) {
+        let l = &self.layout;
+        let s = self.scale;
         let metric_width = 260.0 * s;
         text(
             dc,
@@ -1294,7 +1501,7 @@ impl Chrome {
                 (l.status.width - metric_width - 24.0 * s).max(1.0),
                 l.status.height,
             ),
-            status.0,
+            hint,
             self.fonts.small,
             theme.muted,
             DT_LEFT,
@@ -1307,7 +1514,7 @@ impl Chrome {
                 metric_width,
                 l.status.height,
             ),
-            status.1,
+            metrics,
             self.fonts.small,
             theme.muted,
             DT_RIGHT,
@@ -1330,13 +1537,47 @@ impl Chrome {
         let s = self.scale;
         let dc = draw.hDC;
         let disabled = draw.itemState & ODS_DISABLED != 0;
-        let focused = draw.itemState & ODS_FOCUS != 0;
+        let focused = draw.itemState & (ODS_FOCUS | ODS_NOFOCUSRECT) == ODS_FOCUS;
         let pressed = draw.itemState & ODS_SELECTED != 0;
         let mut cursor = POINT::default();
         let hovered = !disabled
             && unsafe {
                 GetCursorPos(&mut cursor) != 0 && WindowFromPoint(cursor) == draw.hwndItem
             };
+        if matches!(
+            action,
+            Action::Minimize | Action::Maximize | Action::CloseWindow
+        ) {
+            fill(dc, area, theme.window);
+            let danger = action == Action::CloseWindow && !theme.high_contrast;
+            let mut ink = theme.text;
+            if hovered || pressed || focused {
+                let bg = if danger {
+                    ink = 0xffffff;
+                    if pressed { 0xa02032 } else { 0xcd3246 }
+                } else if pressed {
+                    theme.pressed
+                } else {
+                    theme.hover
+                };
+                rounded(
+                    dc,
+                    area.inflate(-3. * s),
+                    bg,
+                    if focused { theme.focus() } else { bg },
+                    (9. * s) as i32,
+                );
+            }
+            let icon = if action == Action::Maximize
+                && unsafe { IsZoomed(GetParent(draw.hwndItem)) != 0 }
+            {
+                Icon::Copy
+            } else {
+                symbol(action, theme.scene).unwrap()
+            };
+            draw_symbol(dc, icon, box_rect(area), (18. * s).round() as i32, ink, ink);
+            return;
+        }
         let on_rail = matches!(action, Action::Tool(_) | Action::Shortcuts);
         let utility = matches!(
             action,
@@ -1498,7 +1739,9 @@ impl Chrome {
             outline(dc, area.inflate(-5.0 * s), ink, (7.0 * s).round() as i32);
         }
 
-        let name = if action == Action::Random {
+        let name = if primary {
+            self.copy_feedback.caption()
+        } else if action == Action::Random {
             "Ngẫu nhiên"
         } else {
             label(action)
@@ -1511,7 +1754,12 @@ impl Chrome {
                     action,
                     Action::Open | Action::Save | Action::Copy | Action::Pin
                 ));
-        let Some(icon) = symbol(action, theme.dark) else {
+        let icon = match (action, self.copy_feedback) {
+            (Action::Copy, CopyFeedback::Copied) => Some(Icon::Season(theme.scene / 2)),
+            (Action::Copy, CopyFeedback::Retry) => Some(Icon::Refresh),
+            _ => symbol(action, theme.scene),
+        };
+        let Some(icon) = icon else {
             text(dc, area, name, self.fonts.control_emphasis, ink, DT_CENTER);
             return;
         };
@@ -1554,7 +1802,30 @@ impl Chrome {
             };
             text(dc, caption_area, name, font, ink, DT_LEFT);
         }
-        if action == Action::TextBackground {
+        if action == Action::TextBackground && !theme.high_contrast {
+            let spot = Area::new(
+                area.width - 54. * s,
+                (area.height - 20. * s) / 2.,
+                36. * s,
+                20. * s,
+            );
+            crate::icons::draw_switch(
+                dc,
+                box_rect(spot),
+                (17. * s).round() as i32,
+                background,
+                if background {
+                    theme.accent
+                } else {
+                    theme.muted
+                },
+                if background {
+                    theme.primary_text
+                } else {
+                    theme.muted
+                },
+            );
+        } else if action == Action::TextBackground {
             let chip = Area::new(
                 area.width - 66.0 * s,
                 (area.height - 26.0 * s) / 2.0,
@@ -1608,15 +1879,43 @@ impl Chrome {
                 (5.0 * s).round() as i32,
             );
         }
-        let grip = Area::new(x - 9.0 * s, area.height / 2.0 - 9.0 * s, 18.0 * s, 18.0 * s);
-        let fill = if hovered && !theme.high_contrast {
-            theme.selected
-        } else {
+        let cy = area.height / 2.;
+        let disk = |r: f32| Area::new(x - r * s, cy - r * s, 2. * r * s, 2. * r * s);
+        let radius = if hovered { 14. } else { 12.5 };
+        if hovered && !theme.high_contrast {
+            rounded(
+                dc,
+                disk(16.),
+                theme.selected,
+                theme.selected,
+                (32. * s).round() as i32,
+            );
+        }
+        let face = if theme.high_contrast {
             theme.input
+        } else {
+            theme.primary
         };
-        rounded(dc, grip, fill, accent, (18.0 * s).round() as i32);
-        let core = grip.inflate(-4.0 * s);
-        rounded(dc, core, accent, accent, (10.0 * s).round() as i32);
+        rounded(
+            dc,
+            disk(radius),
+            face,
+            accent,
+            (2. * radius * s).round() as i32,
+        );
+        let ink = if theme.high_contrast {
+            theme.text
+        } else {
+            theme.primary_text
+        };
+        draw_symbol(
+            dc,
+            Icon::Season(theme.scene / 2),
+            box_rect(disk(radius)),
+            ((if hovered { 20. } else { 18. }) * s).round() as i32,
+            ink,
+            ink,
+        );
     }
 
     fn draw_swatch(
@@ -1646,15 +1945,15 @@ impl Chrome {
                 area.inflate(-3.0 * s),
                 surface,
                 edge,
-                (9.0 * s).round() as i32,
+                area.height as i32,
             );
         }
-        rounded(dc, chip, paint, border, (7.0 * s).round() as i32);
+        rounded(dc, chip, paint, border, chip.height as i32);
         if selected {
             let ink = contrasting_ink(paint);
             draw_symbol(
                 dc,
-                Icon::Check,
+                Icon::Season(theme.scene / 2),
                 box_rect(chip),
                 (18.0 * s).round() as i32,
                 ink,
@@ -1724,7 +2023,8 @@ pub fn scroll_info(hwnd: HWND, total: i32, page: i32, pos: i32) {
         nTrackPos: 0,
     };
     unsafe {
-        SetScrollInfo(hwnd, SB_CTL, &view, 1);
+        SetScrollInfo(hwnd, SB_CTL, &view, 0);
+        InvalidateRect(hwnd, null(), 0);
     }
 }
 
@@ -1746,5 +2046,287 @@ pub fn scroll_position(hwnd: HWND, operation: i32, current: i32, step: i32) -> i
         SB_TOP => info.nMin,
         SB_BOTTOM => info.nMax,
         _ => current,
+    }
+}
+
+// The native scrollbar reserves arrow buttons even when they aren't drawn.
+// Use one geometry for rendering, hit testing and dragging instead. These
+// editor controls have a zero-based range in physical pixels.
+struct ScrollTrack {
+    start: i32,
+    thumb: i32,
+    travel: i32,
+    limit: i32,
+    pos: i32,
+    page: i32,
+}
+
+impl ScrollTrack {
+    fn new(length: i32, cross: i32, range: &SCROLLINFO) -> Self {
+        let total = range.nMax.saturating_add(1).max(1);
+        let page = (range.nPage as i32).clamp(1, total);
+        let limit = total - page;
+        let pos = range.nPos.clamp(0, limit);
+        let minimum = (cross * 2).min(length);
+        let thumb = ((i64::from(length) * i64::from(page) + i64::from(total / 2))
+            / i64::from(total)) as i32;
+        let thumb = thumb.clamp(minimum, length);
+        let travel = length - thumb;
+        let start = ((i64::from(travel) * i64::from(pos) + i64::from(limit / 2))
+            / i64::from(limit.max(1))) as i32;
+        Self {
+            start,
+            thumb,
+            travel,
+            limit,
+            pos,
+            page,
+        }
+    }
+
+    fn page_target(&self, at: i32) -> Option<i32> {
+        if at < self.start {
+            Some((self.pos - self.page).max(0))
+        } else if at >= self.start + self.thumb {
+            Some(self.pos.saturating_add(self.page).min(self.limit))
+        } else {
+            None
+        }
+    }
+
+    fn drag_target(&self, at: i32, offset: i32) -> i32 {
+        let requested = at - offset;
+        // A long document can round several positions onto the edge pixel.
+        // Keep a stationary click exact, but let a drag past it reach the end.
+        if self.travel == 0 || requested == self.start {
+            return self.pos;
+        }
+        let pixel = requested.clamp(0, self.travel);
+        ((i64::from(pixel) * i64::from(self.limit) + i64::from(self.travel / 2))
+            / i64::from(self.travel)) as i32
+    }
+}
+
+// Low byte: palette and hover flag. Upper bits: drag offset plus one.
+const SCROLL_HOT: usize = 0x80;
+
+unsafe extern "system" fn scroll_proc(
+    hwnd: HWND,
+    msg: u32,
+    w: usize,
+    l: isize,
+    id: usize,
+    data: usize,
+) -> isize {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    };
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+    let scene = data & (SCROLL_HOT - 1);
+    let hot = data & SCROLL_HOT != 0;
+    let offset = (data >> 8) as i32 - 1;
+    unsafe {
+        match msg {
+            WM_MOUSEMOVE if offset < 0 && GetCapture() != hwnd => {
+                if !hot {
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    if TrackMouseEvent(&mut track) != 0 {
+                        SetWindowSubclass(hwnd, Some(scroll_proc), id, scene | SCROLL_HOT);
+                        InvalidateRect(hwnd, null(), 0);
+                    }
+                }
+                return 0;
+            }
+            WM_MOUSELEAVE => {
+                if hot {
+                    SetWindowSubclass(hwnd, Some(scroll_proc), id, data & !SCROLL_HOT);
+                    InvalidateRect(hwnd, null(), 0);
+                }
+                return 0;
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MOUSEMOVE | WM_LBUTTONUP => {
+                let mut r = RECT::default();
+                let mut range = SCROLLINFO {
+                    cbSize: size_of::<SCROLLINFO>() as u32,
+                    fMask: SIF_RANGE | SIF_POS | SIF_PAGE,
+                    ..Default::default()
+                };
+                if GetClientRect(hwnd, &mut r) != 0 && GetScrollInfo(hwnd, SB_CTL, &mut range) != 0
+                {
+                    let (len, cross, at) = if GetDlgCtrlID(hwnd) as usize == SCROLL_X {
+                        (r.right, r.bottom, l as i16 as i32)
+                    } else {
+                        (r.bottom, r.right, (l >> 16) as i16 as i32)
+                    };
+                    let track = ScrollTrack::new(len, cross, &range);
+                    let target = if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
+                        if let Some(pos) = track.page_target(at) {
+                            Some(pos)
+                        } else {
+                            SetCapture(hwnd);
+                            if GetCapture() == hwnd {
+                                let drag = (at - track.start + 1) as usize;
+                                SetWindowSubclass(
+                                    hwnd,
+                                    Some(scroll_proc),
+                                    id,
+                                    (data & 255) | (drag << 8),
+                                );
+                                InvalidateRect(hwnd, null(), 0);
+                            }
+                            None
+                        }
+                    } else if offset >= 0 && GetCapture() == hwnd {
+                        Some(track.drag_target(at, offset))
+                    } else {
+                        None
+                    };
+                    if let Some(pos) = target.filter(|&p| p != track.pos) {
+                        SendMessageW(
+                            GetParent(hwnd),
+                            super::WM_SCROLL_TO,
+                            pos as usize,
+                            hwnd as isize,
+                        );
+                    }
+                }
+                if msg == WM_LBUTTONUP && GetCapture() == hwnd {
+                    ReleaseCapture();
+                }
+                // Never enter USER32's modal arrow or page tracking loop.
+                return 0;
+            }
+            WM_CAPTURECHANGED if offset >= 0 => {
+                SetWindowSubclass(hwnd, Some(scroll_proc), id, data & 255);
+                InvalidateRect(hwnd, null(), 0);
+                return 0;
+            }
+            WM_ERASEBKGND => return 1,
+            WM_NCDESTROY => {
+                RemoveWindowSubclass(hwnd, Some(scroll_proc), id);
+            }
+            WM_PAINT | WM_PRINTCLIENT => {
+                let mut range = SCROLLINFO {
+                    cbSize: size_of::<SCROLLINFO>() as u32,
+                    fMask: SIF_ALL,
+                    ..Default::default()
+                };
+                if GetScrollInfo(hwnd, SB_CTL, &mut range) != 0 {
+                    let mut ps = PAINTSTRUCT::default();
+                    let dc = if msg == WM_PAINT {
+                        BeginPaint(hwnd, &mut ps)
+                    } else {
+                        w as HDC
+                    };
+                    let mut r = RECT::default();
+                    GetClientRect(hwnd, &mut r);
+                    if !dc.is_null() && r.right > 0 && r.bottom > 0 {
+                        let size = (r.right, r.bottom);
+                        let control = GetDlgCtrlID(hwnd) as usize;
+                        let vertical = control != SCROLL_X;
+                        thread_local! {static BUFFERS:[std::cell::RefCell<Option<super::PaintBuffer>>;2]=const{[const{std::cell::RefCell::new(None)};2]};}
+                        BUFFERS.with(|buffers| {
+                            let mut slot = buffers[vertical as usize].borrow_mut();
+                            if slot
+                                .as_ref()
+                                .is_none_or(|b| b.size.0 < size.0 || b.size.1 < size.1)
+                            {
+                                *slot = super::PaintBuffer::new(dc, size);
+                            }
+                            let target = slot.as_ref().map_or(dc, |b| b.dc);
+                            let c = crate::seasons::COLORS[scene];
+                            let paper = if control == SCROLL_DOCK { c[1] } else { c[0] };
+                            let (cross, len) = if vertical {
+                                (size.0, size.1)
+                            } else {
+                                (size.1, size.0)
+                            };
+                            let area = |at: i32, length: i32, thick: i32| {
+                                let side = (cross - thick) as f32 / 2.;
+                                if vertical {
+                                    Area::new(side, at as f32, thick as f32, length as f32)
+                                } else {
+                                    Area::new(at as f32, side, length as f32, thick as f32)
+                                }
+                            };
+                            fill(target, rect_area(r), paper);
+                            let geometry = ScrollTrack::new(len, cross, &range);
+                            let track = (cross / 3).max(2);
+                            rounded(target, area(0, len, track), c[8], c[8], track);
+                            if geometry.thumb > 0 {
+                                let color = if GetCapture() == hwnd {
+                                    c[5]
+                                } else if hot {
+                                    crate::seasons::blend(c[5], paper, 24)
+                                } else {
+                                    crate::seasons::blend(c[5], paper, 65)
+                                };
+                                let grip = (cross * 3 / 5).max(3);
+                                rounded(
+                                    target,
+                                    area(geometry.start, geometry.thumb, grip),
+                                    color,
+                                    color,
+                                    grip,
+                                );
+                            }
+                            if target != dc {
+                                BitBlt(dc, 0, 0, size.0, size.1, target, 0, 0, SRCCOPY);
+                            }
+                        });
+                    }
+                    if msg == WM_PAINT {
+                        EndPaint(hwnd, &ps);
+                    }
+                    return 0;
+                }
+            }
+            WM_CAPTURECHANGED => {
+                InvalidateRect(hwnd, null(), 0);
+            }
+            _ => {}
+        }
+        DefSubclassProc(hwnd, msg, w, l)
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+
+    #[test]
+    fn arrowless_track_reaches_both_edges_and_preserves_drag_precision() {
+        let mut range = SCROLLINFO {
+            nMax: 999_999,
+            nPage: 100,
+            ..Default::default()
+        };
+        let first = ScrollTrack::new(640, 15, &range);
+        assert_eq!(first.start, 0);
+        assert_eq!(first.page_target(0), None);
+        assert_eq!(first.page_target(639), Some(100));
+        assert_eq!(first.drag_target(639, 12), 999_900);
+        range.nPos = 999_900;
+        let last = ScrollTrack::new(640, 15, &range);
+        assert_eq!(last.start + last.thumb, 640);
+        assert_eq!(last.page_target(639), None);
+        assert_eq!(last.page_target(0), Some(999_800));
+        assert_eq!(last.drag_target(-10, 12), 0);
+        range.nPos = 999_899;
+        let near_end = ScrollTrack::new(640, 15, &range);
+        assert_eq!(near_end.drag_target(near_end.start + 7, 7), 999_899);
+        assert_eq!(near_end.drag_target(near_end.start + 8, 7), 999_900);
+        range.nPos = 1;
+        assert_eq!(ScrollTrack::new(640, 15, &range).drag_target(-1, 0), 0);
+        range.nPos = 123_456;
+        let mid = ScrollTrack::new(640, 15, &range);
+        assert_eq!(mid.drag_target(mid.start + 7, 7), 123_456);
+        let tiny = ScrollTrack::new(7, 15, &range);
+        assert_eq!(tiny.drag_target(1, 1), range.nPos);
     }
 }

@@ -132,6 +132,27 @@ pub(super) fn validate(inputs: &[String; 5]) -> Result<[String; 5], String> {
         };
         let shortcut = Shortcut::parse(input, index < 3, index == 4)
             .ok_or_else(|| format!("«{caption}» cần một tổ hợp hợp lệ."))?;
+        // State::key checks custom bindings first. Do not let them hide built-in actions.
+        let reserved = match shortcut.text.as_str() {
+            "Ctrl+O" => Some("Mở ảnh"),
+            "Ctrl+S" => Some("Lưu ảnh"),
+            "Ctrl+C" => Some("Sao chép"),
+            "Ctrl+V" => Some("Dán ảnh vào trang trống"),
+            "Ctrl+A" => Some("Chọn tất cả"),
+            "Ctrl+0" => Some("Thu phóng vừa khung"),
+            "Enter" | "Esc" => Some("Xác nhận hoặc hủy cắt"),
+            "Space" => Some("Di chuyển ảnh"),
+            "F1" => Some("Giới thiệu"),
+            "Alt+F4" => Some("Đóng cửa sổ"),
+            key if key.len() == 1 && key.as_bytes()[0].is_ascii_digit() => Some("Chọn công cụ"),
+            _ => None,
+        };
+        if let Some(action) = reserved {
+            return Err(format!(
+                "{} đã dùng cho «{action}». Hãy chọn phím khác.",
+                shortcut.text
+            ));
+        }
         if let Some(conflict) = values[..index]
             .iter()
             .position(|value| value == &shortcut.text)
@@ -169,6 +190,32 @@ mod tests {
         }
         assert!(Shortcut::parse("Delete", true, false).is_none());
         assert!(Shortcut::parse("Double-click", false, false).is_none());
+    }
+
+    #[test]
+    fn fixed_editor_bindings_cannot_be_shadowed() {
+        for key in [
+            "CONTROL-s",
+            "Ctrl+C",
+            "Ctrl+V",
+            "Ctrl+A",
+            "Ctrl+O",
+            "Ctrl+0",
+            "RETURN",
+            "Escape",
+            "Space",
+            "F1",
+            "0",
+            "9",
+            "Alt+F4",
+        ] {
+            let mut keys = DEFAULTS.map(str::to_owned);
+            keys[3] = key.into();
+            assert!(validate(&keys).is_err(), "{key}");
+        }
+        let mut keys = DEFAULTS.map(str::to_owned);
+        keys[3] = "Ctrl+Shift+S".into();
+        assert!(validate(&keys).is_ok());
     }
 
     #[test]

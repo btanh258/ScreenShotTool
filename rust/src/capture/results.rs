@@ -142,11 +142,21 @@ impl Toast {
     fn paint(&self, dc: HDC) {
         let d = |value| self.scaled(value);
         let card = Bounds::xywh(0, 0, self.width, self.height);
-        let preview = Bounds::xywh(d(14), d(14), d(82), self.height - d(29));
+        let preview = Bounds::xywh(d(13), d(47), d(82), self.height - d(62));
         let theme = &self.theme;
-        fill(dc, card, theme.window);
-        rounded(dc, card, d(13), theme.window, theme.line);
-        rounded(dc, preview, d(7), theme.panel, theme.line);
+        // The native window clips its corners. A second rounded mask leaves a
+        // crescent of the solid window color between two different radii.
+        if theme.high_contrast {
+            fill(dc, card, theme.window);
+        } else {
+            crate::seasons::toast_background(
+                dc,
+                card.native(),
+                theme.scene,
+                icons::rgb(theme.window),
+            );
+        }
+        rounded(dc, preview, d(9), theme.panel, theme.line);
         let interior = Bounds::xywh(
             preview.left + d(4),
             preview.top + d(4),
@@ -165,7 +175,7 @@ impl Toast {
         let title_width = self.close_bounds().left - left;
         label(
             dc,
-            Bounds::xywh(left, d(11), title_width, d(23)),
+            Bounds::xywh(d(17), d(11), title_width, d(23)),
             "Đã chụp màn hình",
             d(17),
             true,
@@ -174,18 +184,18 @@ impl Toast {
         );
         label(
             dc,
-            Bounds::xywh(left, d(39), content, d(18)),
+            Bounds::xywh(left, d(42), content, d(18)),
             self.status,
-            d(12),
+            d(13),
             false,
             theme.text,
             DT_LEFT,
         );
         label(
             dc,
-            Bounds::xywh(left, d(60), content, d(16)),
+            Bounds::xywh(left, d(60), content, d(17)),
             &self.details,
-            d(11),
+            d(12),
             false,
             theme.muted,
             DT_LEFT,
@@ -329,11 +339,11 @@ pub(super) fn notify(
 ) -> Result<(), String> {
     dismiss_toast();
     let config = crate::settings::load();
+    // A timed preview must never hold the only copy of an image.
+    if !copied && !saved {
+        return crate::editor::rescue_capture(image);
+    }
     if !toast_enabled(&config) {
-        // Keep the only copy accessible if both output paths failed.
-        if !copied && !saved {
-            return crate::editor::open(image);
-        }
         return Ok(());
     }
     let (bounds, dpi) = placement::restore(&config, cursor());
@@ -341,7 +351,7 @@ pub(super) fn notify(
     let width = bounds.width();
     let height = bounds.height();
     let preview_width = d(74) as u32;
-    let preview_height = (height - d(37)).max(1) as u32;
+    let preview_height = (height - d(70)).max(1) as u32;
     let preview = if image.width() > preview_width || image.height() > preview_height {
         let size = fit(
             image.width() as i32,
@@ -392,6 +402,7 @@ pub(super) fn notify(
         drag: None,
         applying_placement: false,
     };
+    let high_contrast = toast.theme.high_contrast;
     register(TOAST_CLASS, Some(toast_proc), IDC_HAND, 0);
     let window = create(
         TOAST_CLASS,
@@ -402,6 +413,20 @@ pub(super) fn notify(
     )?;
     CURRENT_TOAST.set(window);
     round_window(window, width, height, d(13));
+    if !high_contrast {
+        // The system border can remain light even when the artwork is dark.
+        use windows_sys::Win32::Graphics::Dwm::{
+            DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute,
+        };
+        unsafe {
+            DwmSetWindowAttribute(
+                window,
+                DWMWA_BORDER_COLOR as u32,
+                (&DWMWA_COLOR_NONE as *const u32).cast(),
+                size_of::<u32>() as u32,
+            );
+        }
+    }
     unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
     refresh_toast_hover(window, cursor());
     unsafe { UpdateWindow(window) };
@@ -703,6 +728,19 @@ fn human_size(bytes: usize) -> String {
 
 fn round_window(window: HWND, width: i32, height: i32, radius: i32) {
     unsafe {
+        use windows_sys::Win32::Graphics::Dwm::{
+            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+        };
+        let preference = DWMWCP_ROUND as u32;
+        if DwmSetWindowAttribute(
+            window,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&preference as *const u32).cast(),
+            4,
+        ) == 0
+        {
+            return;
+        }
         let region = CreateRoundRectRgn(0, 0, width, height, 2 * radius, 2 * radius);
         if !region.is_null() && SetWindowRgn(window, region, 1) == 0 {
             DeleteObject(region);

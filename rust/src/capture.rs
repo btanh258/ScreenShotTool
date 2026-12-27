@@ -8,16 +8,17 @@ mod shell_toasts;
 mod snap;
 mod targets;
 
+pub(crate) use clipboard::read_image;
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_CLIPBOARD: std::cell::Cell<Option<Vec<u8>>> = const { std::cell::Cell::new(None) };
+}
 pub(crate) use overlay::{Frame, PopupImage, start};
 pub(crate) use results::{reposition, set_toast_enabled, toast_enabled};
 pub(crate) use snap::{is_popup, menu_windows};
 
 use image::RgbaImage;
 use std::ptr::null_mut;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
-};
-
 pub fn copy_image(image: &RgbaImage) -> Result<(), String> {
     let png = crate::settings::encode_png(image)?;
     clipboard::write(image, &png)
@@ -44,15 +45,5 @@ fn publish(image: RgbaImage) {
 }
 
 fn show_error(title: &str, message: &str) {
-    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
-    let title = wide(title);
-    let message = wide(message);
-    unsafe {
-        MessageBoxW(
-            null_mut(),
-            message.as_ptr(),
-            title.as_ptr(),
-            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
-        );
-    }
+    crate::tray::message(null_mut(), title, message);
 }

@@ -29,34 +29,106 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
 use canvas::{BaseLayout, CanvasBase};
-use chrome::{Action, Chrome, SWATCHES, Theme, colorref, wide};
+use chrome::{Action, Chrome, CopyFeedback, SWATCHES, Theme, colorref, wide};
 use document::{Annotation, Area, Document, Point, TOOLS, Tool, draw_bounds, point, stroke_width};
 pub(crate) use graphics::initialize as initialize_gdiplus;
 use graphics::{Graphics, Raster};
 
 const CLASS: *const u16 = w!("ScreenShotToolRustEditor");
+const WM_FLUSH_WIDTH: u32 = WM_APP + 106;
 const WM_SYNC: u32 = WM_APP + 100;
 const WM_EDITOR_KEY: u32 = WM_APP + 101;
 const WM_EDIT_FINISH: u32 = WM_APP + 102;
 const WM_WIDTH_SLIDER: u32 = WM_APP + 103;
+const WM_SCROLL_TO: u32 = WM_APP + 105;
 const WM_WIDTH_FINISH: u32 = WM_APP + 104;
 const EDIT_FIELD: usize = 2100;
+const COPY_TIMER: usize = 4;
+const WIDTH_TIMER: usize = 3;
 const STATUS_TIMER: usize = 1;
+const SEASON_TIMER: usize = 2;
+pub(crate) fn sync_preferences() {
+    WINDOWS.with(|windows| {
+        for &window in windows.borrow().iter() {
+            unsafe {
+                PostMessageW(window, WM_SYNC, 0, 0);
+            }
+        }
+    });
+}
 
 thread_local! { static WINDOWS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) }; }
+
+pub(crate) fn show_from_tray() -> Result<(), String> {
+    // Drop the list borrow before ShowWindow re-enters WM_ACTIVATE.
+    let Some(hwnd) = WINDOWS.with_borrow(|list| list.last().copied()) else {
+        // Opening the editor must never reveal the clipboard or capture history.
+        return open_document(Source::Blank);
+    };
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        let popup = GetLastActivePopup(hwnd);
+        let target = if IsWindowEnabled(hwnd) == 0 && IsWindowVisible(popup) != 0 {
+            popup
+        } else {
+            hwnd
+        };
+        SetForegroundWindow(target);
+    }
+    Ok(())
+}
 
 pub fn open(image: RgbaImage) -> Result<(), String> {
     open_named(image, None)
 }
 
 pub fn open_named(image: RgbaImage, name: Option<PathBuf>) -> Result<(), String> {
-    if image.width() == 0 || image.height() == 0 {
-        return Err("Ảnh trống.".into());
+    open_document(Source::Image(image, name))
+}
+
+pub(crate) fn rescue_capture(image: RgbaImage) -> Result<(), String> {
+    open_document(Source::Recovery(image))
+}
+
+// The tray can exit before individual editors receive WM_DESTROY.
+pub(crate) fn flush_preferences() {
+    let windows = WINDOWS.with(|list| list.borrow().clone());
+    for hwnd in windows {
+        unsafe {
+            SendMessageW(hwnd, WM_FLUSH_WIDTH, 0, 0);
+        }
     }
+}
+
+enum Source {
+    Image(RgbaImage, Option<PathBuf>),
+    Blank,
+    Recovery(RgbaImage),
+}
+
+fn blank_color(theme: Theme) -> u32 {
+    if theme.high_contrast {
+        theme.window
+    } else if theme.dark {
+        theme.panel
+    } else {
+        0xffffff
+    }
+}
+
+fn blank_canvas(theme: Theme) -> RgbaImage {
+    let [_, r, g, b] = blank_color(theme).to_be_bytes();
+    RgbaImage::from_pixel(1280, 720, image::Rgba([r, g, b, 255]))
+}
+
+fn open_document(source: Source) -> Result<(), String> {
     if !graphics::initialize() || !register() {
         return Err("Không thể khởi tạo trình chỉnh sửa ảnh.".into());
     }
-    let state = State::new(Document::new(image)?, name);
+    let recovery = matches!(source, Source::Recovery(_));
+    let state = State::new(source)?;
     let title = wide(&state.window_title());
     let mut state = Some(state);
     unsafe {
@@ -64,9 +136,14 @@ pub fn open_named(image: RgbaImage, name: Option<PathBuf>) -> Result<(), String>
             0,
             CLASS,
             title.as_ptr(),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
+            WS_POPUP
+                | WS_THICKFRAME
+                | WS_SYSMENU
+                | WS_MINIMIZEBOX
+                | WS_MAXIMIZEBOX
+                | WS_CLIPCHILDREN,
+            ((GetSystemMetrics(SM_CXSCREEN) - 1180) / 2).max(0),
+            ((GetSystemMetrics(SM_CYSCREEN) - 740) / 2).max(0),
             1180,
             740,
             null_mut(),
@@ -81,6 +158,13 @@ pub fn open_named(image: RgbaImage, name: Option<PathBuf>) -> Result<(), String>
         SetForegroundWindow(hwnd);
         SetFocus(hwnd);
         UpdateWindow(hwnd);
+        if recovery {
+            crate::tray::message(
+                hwnd,
+                "Ảnh chưa được lưu",
+                "Không thể sao chép hoặc lưu ảnh vào lịch sử. Nhấn Ctrl+S để lưu ảnh này.",
+            );
+        }
     }
     Ok(())
 }
@@ -89,7 +173,7 @@ fn register() -> bool {
     static REGISTERED: OnceLock<bool> = OnceLock::new();
     *REGISTERED.get_or_init(|| unsafe {
         let instance = GetModuleHandleW(null());
-        let icon = LoadIconW(instance, 1usize as *const u16);
+        let icon = LoadIconW(instance, std::ptr::without_provenance(1));
         RegisterClassW(&WNDCLASSW {
             hInstance: instance,
             lpszClassName: CLASS,
@@ -152,7 +236,7 @@ struct Drag {
     original_scroll: Point,
 }
 
-struct PaintBuffer {
+pub(crate) struct PaintBuffer {
     dc: HDC,
     bitmap: HBITMAP,
     previous: HGDIOBJ,
@@ -160,6 +244,46 @@ struct PaintBuffer {
 }
 
 impl PaintBuffer {
+    pub(crate) fn control<T>(
+        slot: &RefCell<Option<Self>>,
+        item: &DRAWITEMSTRUCT,
+        paint: impl FnOnce(&DRAWITEMSTRUCT) -> T,
+    ) -> T {
+        let r = item.rcItem;
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let Ok(mut buffer) = slot.try_borrow_mut() else {
+            return paint(item);
+        };
+        if buffer.as_ref().is_none_or(|b| b.size.0 < w || b.size.1 < h) {
+            let size = buffer
+                .as_ref()
+                .map_or((w, h), |b| (w.max(b.size.0), h.max(b.size.1)));
+            *buffer = PaintBuffer::new(item.hDC, size);
+        }
+        if let Some(b) = buffer.as_ref() {
+            let mut copy = *item;
+            copy.hDC = b.dc;
+            // Menu rows are offset in the destination DC. Paint only the
+            // current row in local coordinates, then present it in one blit.
+            copy.rcItem = RECT {
+                left: 0,
+                top: 0,
+                right: w,
+                bottom: h,
+            };
+            unsafe {
+                let saved = SaveDC(b.dc);
+                IntersectClipRect(b.dc, 0, 0, w, h);
+                let result = paint(&copy);
+                RestoreDC(b.dc, saved);
+                BitBlt(item.hDC, r.left, r.top, w, h, b.dc, 0, 0, SRCCOPY);
+                result
+            }
+        } else {
+            paint(item)
+        }
+    }
+
     fn new(target: HDC, size: (i32, i32)) -> Option<Self> {
         if size.0 <= 0 || size.1 <= 0 {
             return None;
@@ -200,6 +324,16 @@ impl Drop for PaintBuffer {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WheelTarget {
+    Swatch,
+    Rail,
+    Panel,
+    Zoom,
+    Pan,
+    Width,
+}
+
 struct State {
     hwnd: HWND,
     chrome: Option<Chrome>,
@@ -208,6 +342,7 @@ struct State {
     paint_buffer: Option<PaintBuffer>,
     canvas_base: RefCell<CanvasBase>,
     doc: Document,
+    blank: bool,
     filename: Option<PathBuf>,
     tool: Tool,
     selected: HashSet<usize>,
@@ -230,6 +365,10 @@ struct State {
     status: String,
     keys: [Option<crate::tray::Shortcut>; 4],
     slider_start: Option<i32>,
+    pending_width: Option<i32>,
+    wheel_delta: i32,
+    wheel_target: WheelTarget,
+    button_buffer: RefCell<Option<PaintBuffer>>,
 }
 
 impl Drop for State {
@@ -242,8 +381,20 @@ impl Drop for State {
 }
 
 impl State {
-    fn new(doc: Document, filename: Option<PathBuf>) -> Self {
-        let theme = Theme::new(crate::settings::dark_theme());
+    fn new(source: Source) -> Result<Self, String> {
+        let config = crate::settings::load();
+        let theme = Theme::from_config(&config);
+        let blank = matches!(source, Source::Blank);
+        let (image, filename, exported) = match source {
+            Source::Image(image, name) => (image, name, true),
+            Source::Blank => (blank_canvas(theme), None, true),
+            Source::Recovery(image) => (image, None, false),
+        };
+        if image.width() == 0 || image.height() == 0 {
+            return Err("Ảnh trống.".into());
+        }
+        let mut doc = Document::new(image)?;
+        doc.set_exported(exported);
         let mut state = Self {
             hwnd: null_mut(),
             chrome: None,
@@ -252,6 +403,7 @@ impl State {
             paint_buffer: None,
             canvas_base: RefCell::default(),
             doc,
+            blank,
             filename,
             tool: Tool::Select,
             selected: HashSet::new(),
@@ -274,13 +426,20 @@ impl State {
             status: String::new(),
             keys: [None, None, None, None],
             slider_start: None,
+            pending_width: None,
+            wheel_delta: 0,
+            wheel_target: WheelTarget::Width,
+            button_buffer: RefCell::new(None),
         };
-        state.load_preferences();
-        state
+        state.preferences(&config);
+        Ok(state)
     }
 
     fn load_preferences(&mut self) {
-        let settings = crate::settings::load();
+        self.preferences(&crate::settings::load());
+    }
+    fn preferences(&mut self, settings: &serde_json::Value) {
+        let previous = (self.color, self.width);
         if let Some(value) = settings["color"].as_str().and_then(color_model::parse_hex) {
             self.color = value;
         }
@@ -288,7 +447,13 @@ impl State {
             .as_i64()
             .or_else(|| settings["width"].as_str()?.parse().ok())
             .unwrap_or(4);
-        self.width = width.clamp(1, 50) as i32;
+        if self.pending_width.is_none() && self.slider_start.is_none() {
+            let next = width.clamp(1, 50) as i32;
+            if self.width != next && !self.hwnd.is_null() {
+                self.dirty_width();
+            }
+            self.width = next;
+        }
         for (index, (name, default)) in [
             ("undo", "Ctrl+Z"),
             ("redo", "Ctrl+Y"),
@@ -303,16 +468,34 @@ impl State {
                 .or_else(|| crate::tray::Shortcut::parse(default, index < 2, index == 3));
         }
         if !self.hwnd.is_null() {
-            self.set_theme(crate::settings::dark_theme());
-            self.refresh_controls();
+            let theme = Theme::from_config(settings);
+            if theme != self.theme {
+                self.set_theme(theme);
+                self.refresh_controls();
+            } else if self.color != previous.0 {
+                self.refresh_controls();
+            } else if self.width != previous.1 {
+                self.dirty_width();
+                self.refresh_width();
+            }
         }
     }
 
-    fn set_theme(&mut self, dark: bool) {
+    fn set_theme(&mut self, theme: Theme) {
         let previous = self.theme;
-        self.theme = Theme::new(dark);
+        // The blank sheet is real image data, including when copied or saved.
+        // Only an untouched sheet may follow the palette. Never recolor
+        // imported pixels, annotations, saved files or undo/redo history.
+        if self.can_paste() && blank_color(previous) != blank_color(theme) {
+            match Document::new(blank_canvas(theme)) {
+                Ok(doc) => self.doc = doc,
+                Err(error) => self.feedback(error),
+            }
+        }
+        self.theme = theme;
         self.theme.apply(self.hwnd);
-        if (previous.dark != self.theme.dark || previous.high_contrast != self.theme.high_contrast)
+        if (previous.scene != self.theme.scene
+            || previous.high_contrast != self.theme.high_contrast)
             && let Some(chrome) = &self.chrome
         {
             chrome.theme_scrollbars(self.theme);
@@ -320,6 +503,9 @@ impl State {
         unsafe {
             DeleteObject(self.draw_brush);
             self.draw_brush = CreateSolidBrush(colorref(self.theme.input));
+            if let Some(chrome) = &self.chrome {
+                InvalidateRect(chrome.width_input, null(), 1);
+            }
         }
         self.invalidate();
     }
@@ -460,12 +646,50 @@ impl State {
         }
     }
 
+    fn finish_copy(&mut self, result: Result<(), String>) {
+        let feedback = match result {
+            Ok(()) => {
+                self.doc.set_exported(true);
+                self.feedback("Đã sao chép ảnh".into());
+                CopyFeedback::Copied
+            }
+            Err(error) => {
+                self.feedback(format!("Không sao chép được ảnh · {error}"));
+                CopyFeedback::Retry
+            }
+        };
+        // Reusing the timer id restarts the interval on consecutive copies.
+        if let Some(chrome) = &mut self.chrome {
+            let started = unsafe { SetTimer(self.hwnd, COPY_TIMER, 2000, None) };
+            chrome.set_copy_feedback(if started != 0 {
+                feedback
+            } else {
+                CopyFeedback::Idle
+            });
+        }
+    }
+
+    fn reset_copy(&mut self) {
+        unsafe {
+            KillTimer(self.hwnd, COPY_TIMER);
+        }
+        if let Some(chrome) = &mut self.chrome {
+            chrome.set_copy_feedback(CopyFeedback::Idle);
+        }
+    }
+
+    fn invalidate_status(&self) {
+        if let Some(chrome) = &self.chrome {
+            self.invalidate_area(chrome.layout.status);
+        }
+    }
+
     fn feedback(&mut self, message: String) {
         self.status = message;
         unsafe {
             SetTimer(self.hwnd, STATUS_TIMER, 2600, None);
         }
-        self.invalidate();
+        self.invalidate_status();
     }
 
     fn invalidate_area(&self, area: Area) {
@@ -481,7 +705,9 @@ impl State {
             let mut area = chrome.layout.status;
             area.width = 274.0 * chrome.scale;
             area.x = chrome.layout.status.right() - area.width;
-            self.invalidate_area(area);
+            // The coordinate text is clipped to this strip. Inflating the
+            // damage by one pixel would wake up the canvas and both panels.
+            unsafe { InvalidateRect(self.hwnd, &chrome::box_rect(area), 0) };
         }
     }
 
@@ -634,12 +860,50 @@ impl State {
         self.doc.commit(items);
     }
 
+    fn flush_width(&mut self) {
+        if let Some(width) = self.pending_width.take() {
+            unsafe {
+                KillTimer(self.hwnd, WIDTH_TIMER);
+            }
+            self.save_preference("width", json!(width));
+        }
+    }
+
+    fn refresh_width(&self) {
+        if let Some(c) = &self.chrome {
+            c.refresh_width(self.width, self.doc.position > 0, self.doc.can_redo());
+        }
+    }
+
+    fn dirty_width(&self) {
+        if self.drag.is_some() {
+            self.invalidate_area(self.view);
+            return;
+        }
+        if let Some(area) = self.overlay_bounds() {
+            self.invalidate_area(area);
+        }
+        if let Some(bounds) = self
+            .selected
+            .iter()
+            .map(|&i| self.doc.current().items[i].bounds())
+            .reduce(Area::union)
+        {
+            self.invalidate_area(
+                self.image_to_screen(bounds)
+                    .inflate(7. * self.scale())
+                    .intersect(self.view),
+            );
+        }
+    }
+
     fn change_width(&mut self, width: i32) {
         let width = width.clamp(1, 50);
         if self.width == width {
-            self.refresh_controls();
+            self.refresh_width();
             return;
         }
+        self.dirty_width();
         self.width = width;
         if let Some(edit) = &mut self.text {
             edit.value.set_width(width);
@@ -647,8 +911,18 @@ impl State {
         } else {
             self.update_selected(|item| item.set_width(width));
         }
-        self.save_preference("width", json!(width));
-        self.refresh_controls();
+        self.pending_width = Some(width);
+        if unsafe { SetTimer(self.hwnd, WIDTH_TIMER, 240, None) } == 0 {
+            self.flush_width();
+        }
+        self.refresh_width();
+        self.dirty_width();
+        if !self.selected.is_empty()
+            && let Some(c) = &self.chrome
+            && let Some(d) = c.layout.dock
+        {
+            self.invalidate_area(c.history_rect.intersect(d));
+        }
     }
 
     fn change_color(&mut self, color: u32) {
@@ -690,6 +964,21 @@ impl State {
         self.doc.commit(items);
     }
 
+    fn remove_selected(&mut self) {
+        if !self.selected.is_empty() {
+            let items = self
+                .doc
+                .current()
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !self.selected.contains(i))
+                .map(|(_, item)| item.clone())
+                .collect();
+            self.doc.commit(items);
+            self.selected.clear();
+        }
+    }
     fn clear_selection(&mut self) {
         self.drag = None;
         self.crop = None;
@@ -1066,59 +1355,149 @@ impl State {
         Ok(())
     }
 
-    fn wheel(&mut self, screen: Point, steps: i32) {
+    fn wheel(&mut self, screen: Point, event: WPARAM) {
+        use windows_sys::Win32::System::SystemServices::{MK_CONTROL, MK_SHIFT};
         let Some(chrome) = &mut self.chrome else {
             return;
         };
-        if chrome.layout.dock.is_some_and(|dock| dock.contains(screen)) {
-            chrome.scroll(
-                chrome.panel_scroll - steps * (46.0 * chrome.scale) as i32,
-                false,
-            );
-        } else if chrome.layout.rail.contains(screen) {
-            chrome.scroll(
-                chrome.rail_scroll - steps * (chrome::TOOL_ROW_PITCH * chrome.scale) as i32,
-                true,
-            );
-        } else if modifiers() & MOD_CONTROL != 0 {
-            self.set_zoom(self.zoom * 1.25_f32.powi(steps), screen);
-        } else if modifiers() & MOD_SHIFT != 0 {
-            self.scroll.X -= steps as f32 * 60.0 * self.scale();
-            self.layout_canvas();
-        } else {
-            self.change_width(self.width + steps);
+        if self.slider_start.is_some() {
+            return;
         }
-        self.invalidate();
+        let child = unsafe {
+            ChildWindowFromPointEx(
+                self.hwnd,
+                POINT {
+                    x: screen.X as i32,
+                    y: screen.Y as i32,
+                },
+                CWP_SKIPINVISIBLE,
+            )
+        };
+        let action = if child.is_null() || child == self.hwnd {
+            None
+        } else {
+            chrome::action_from_id(unsafe { GetDlgCtrlID(child) } as usize)
+        };
+        let target = if action == Some(Action::Custom) {
+            WheelTarget::Swatch
+        } else if action == Some(Action::Stroke) {
+            WheelTarget::Width
+        } else if chrome.layout.dock.is_some_and(|dock| dock.contains(screen)) {
+            WheelTarget::Panel
+        } else if chrome.layout.rail.contains(screen) {
+            WheelTarget::Rail
+        } else if event as u32 & MK_CONTROL != 0 {
+            WheelTarget::Zoom
+        } else if event as u32 & MK_SHIFT != 0 {
+            WheelTarget::Pan
+        } else {
+            WheelTarget::Width
+        };
+        // High-resolution wheel messages may carry only a fraction of a notch.
+        // Keep that fraction within the gesture that started it.
+        if self.wheel_target != target {
+            self.wheel_target = target;
+            self.wheel_delta = 0;
+        }
+        self.wheel_delta += (event >> 16) as i16 as i32;
+        let steps = (self.wheel_delta / 120).clamp(-8, 8);
+        self.wheel_delta %= 120;
+        if steps == 0 {
+            return;
+        }
+        match target {
+            WheelTarget::Swatch => {
+                let previous = SWATCHES
+                    .iter()
+                    .position(|&color| color == self.color)
+                    .unwrap_or(0);
+                let next = (previous as i32 + steps).rem_euclid(SWATCHES.len() as i32) as usize;
+                if self.color != SWATCHES[next] {
+                    self.change_color(SWATCHES[next]);
+                }
+            }
+            WheelTarget::Panel => {
+                if chrome.scroll(
+                    chrome.panel_scroll - steps * (46.0 * chrome.scale) as i32,
+                    false,
+                ) && let Some(dock) = chrome.layout.dock
+                {
+                    self.invalidate_area(dock);
+                }
+            }
+            WheelTarget::Rail => {
+                let rail = chrome.layout.rail;
+                if chrome.scroll(
+                    chrome.rail_scroll - steps * (chrome::TOOL_ROW_PITCH * chrome.scale) as i32,
+                    true,
+                ) {
+                    self.invalidate_area(rail);
+                }
+            }
+            WheelTarget::Zoom => self.set_zoom(self.zoom * 1.25_f32.powi(steps), screen),
+            WheelTarget::Pan => {
+                let stage = chrome.layout.stage;
+                let previous = self.scroll.X;
+                self.scroll.X -= steps as f32 * 60.0 * chrome.scale;
+                self.layout_canvas();
+                if previous != self.scroll.X {
+                    self.position_text();
+                    self.invalidate_area(stage);
+                    self.invalidate_coordinates();
+                }
+            }
+            WheelTarget::Width => {
+                let next = (self.width + steps).clamp(1, 50);
+                if next != self.width {
+                    self.change_width(next);
+                }
+            }
+        }
     }
 
     fn slider(&mut self, width: i32, done: bool) {
+        if !done && self.width == width {
+            return;
+        }
         self.slider_start.get_or_insert(self.width);
         self.width = width;
         if done {
             self.width = self.slider_start.take().unwrap_or(width);
             self.change_width(width);
         } else {
-            self.refresh_controls();
+            self.refresh_width();
         }
     }
 
-    fn scroll(&mut self, scroll: HWND, operation: i32) {
+    fn scroll(&mut self, scroll: HWND, operation: i32, target: Option<i32>) {
         let Some(chrome) = &mut self.chrome else {
             return;
         };
         let step = (25.0 * chrome.scale) as i32;
         if scroll == chrome.dock_scroll {
-            chrome.scroll(
-                chrome::scroll_position(scroll, operation, chrome.panel_scroll, step),
+            let dock = chrome.layout.dock;
+            if chrome.scroll(
+                target.unwrap_or_else(|| {
+                    chrome::scroll_position(scroll, operation, chrome.panel_scroll, step)
+                }),
                 false,
-            );
+            ) && let Some(area) = dock
+            {
+                self.invalidate_area(area);
+            }
+            return;
         } else {
+            if scroll != chrome.horizontal && scroll != chrome.vertical {
+                return;
+            }
             let axis = if scroll == chrome.horizontal {
                 &mut self.scroll.X
             } else {
                 &mut self.scroll.Y
             };
-            *axis = chrome::scroll_position(scroll, operation, *axis as i32, step) as f32;
+            *axis = target
+                .unwrap_or_else(|| chrome::scroll_position(scroll, operation, *axis as i32, step))
+                as f32;
             self.layout_canvas();
             self.position_text();
         }
@@ -1167,25 +1546,40 @@ impl State {
                 self.finish_text(true);
                 return Effect::Open;
             }
-            Action::Save | Action::Copy | Action::Pin => {
+            Action::Save => {
+                self.finish_text(true);
+                return Effect::Save;
+            }
+            Action::Copy => {
+                self.finish_text(true);
+                return Effect::Copy(graphics::render(self.doc.current()));
+            }
+            Action::Pin => {
                 self.finish_text(true);
                 return match graphics::render(self.doc.current()) {
-                    Ok(image) => Effect::Export(action, image, self.filename.clone()),
+                    Ok(image) => Effect::Pin(image),
                     Err(error) => Effect::Error("Không thể kết xuất ảnh", error),
                 };
             }
-            Action::Theme => {
-                let dark = !self.theme.dark;
-                self.set_theme(dark);
-                self.save_preference("theme", json!(if dark { "dark" } else { "light" }));
-            }
+            Action::Theme => return Effect::Appearance,
             Action::Inspector | Action::ClosePanel => self.toggle_inspector(),
             Action::About => return Effect::About,
+            Action::Minimize | Action::Maximize | Action::CloseWindow => unsafe {
+                let cmd = match action {
+                    Action::Minimize => SC_MINIMIZE,
+                    Action::CloseWindow => SC_CLOSE,
+                    _ if IsZoomed(self.hwnd) != 0 => SC_RESTORE,
+                    _ => SC_MAXIMIZE,
+                };
+                PostMessageW(self.hwnd, WM_SYSCOMMAND, cmd as usize, 0);
+            },
             Action::Shortcuts => return Effect::Shortcuts,
             Action::Undo | Action::Redo => self.undo(action == Action::Redo),
             Action::Stroke => {}
-            Action::WidthDown => self.change_width(self.width - 1),
-            Action::WidthUp => self.change_width(self.width + 1),
+            Action::WidthDown | Action::WidthUp => {
+                self.change_width(self.width + if action == Action::WidthUp { 1 } else { -1 });
+                return Effect::None;
+            }
             Action::Color(index) => self.change_color(SWATCHES[index]),
             Action::Random => {
                 let state = unsafe { GetTickCount() }
@@ -1221,11 +1615,24 @@ impl State {
         Effect::None
     }
 
-    fn replace_image(&mut self, image: RgbaImage, name: PathBuf) -> Result<(), String> {
-        let document = Document::new(image)?;
+    fn can_paste(&self) -> bool {
+        self.blank
+            && self.filename.is_none()
+            && self.doc.len() == 1
+            && self.drag.is_none()
+            && self.crop.is_none()
+            && self.text.is_none()
+    }
+
+    fn replace_image(&mut self, image: RgbaImage, name: Option<PathBuf>) -> Result<(), String> {
+        let mut document = Document::new(image)?;
+        document.set_exported(name.is_some());
         self.clear_selection();
         self.doc = document;
-        self.filename = Some(name);
+        self.blank = false;
+        self.reset_copy();
+        self.status.clear();
+        self.filename = name;
         unsafe {
             SetWindowTextW(self.hwnd, wide(&self.window_title()).as_ptr());
         }
@@ -1247,6 +1654,9 @@ impl State {
         if self.text.is_some() {
             return None;
         }
+        if ctrl && key == u32::from(b'V') && self.can_paste() {
+            return Some(Effect::Paste);
+        }
         for (index, entry) in self.keys.iter().enumerate() {
             if entry
                 .as_ref()
@@ -1255,21 +1665,7 @@ impl State {
                 match index {
                     0 => self.undo(false),
                     1 => self.undo(true),
-                    2 => {
-                        if !self.selected.is_empty() {
-                            let items = self
-                                .doc
-                                .current()
-                                .items
-                                .iter()
-                                .enumerate()
-                                .filter(|(i, _)| !self.selected.contains(i))
-                                .map(|(_, item)| item.clone())
-                                .collect();
-                            self.doc.commit(items);
-                            self.selected.clear();
-                        }
-                    }
+                    2 => self.remove_selected(),
                     _ => self.edit_selected(),
                 }
                 self.refresh_controls();
@@ -1368,18 +1764,19 @@ impl State {
                     chrome.layout.all.width as i32,
                     chrome.layout.all.height as i32,
                 );
-                if self
-                    .paint_buffer
-                    .as_ref()
-                    .is_none_or(|buffer| buffer.size != size)
-                {
-                    self.paint_buffer = PaintBuffer::new(dc, size);
+                if self.paint_buffer.as_ref().is_none_or(|buffer| {
+                    let (w, h) = buffer.size;
+                    w < size.0 || h < size.1 || w - size.0 > 96 || h - size.1 > 96
+                }) {
+                    // Reuse the bitmap across small interactive resize steps.
+                    let reserve = |n: i32| (n + 31) & !31;
+                    self.paint_buffer = PaintBuffer::new(dc, (reserve(size.0), reserve(size.1)));
                 }
                 let region = if has_region { update } else { null_mut() };
                 if let Some(buffer) = &self.paint_buffer {
                     SelectClipRgn(buffer.dc, region);
                     IntersectClipRect(buffer.dc, r.left, r.top, r.right, r.bottom);
-                    self.draw(buffer.dc, chrome, region);
+                    self.draw(buffer.dc, chrome, region, r);
                     BitBlt(
                         dc,
                         r.left,
@@ -1393,7 +1790,7 @@ impl State {
                     );
                     SelectClipRgn(buffer.dc, null_mut());
                 } else {
-                    self.draw(dc, chrome, region);
+                    self.draw(dc, chrome, region, r);
                 }
             }
             EndPaint(self.hwnd, &paint);
@@ -1403,11 +1800,15 @@ impl State {
         }
     }
 
-    fn draw(&self, dc: HDC, chrome: &Chrome, update: HRGN) {
+    fn draw(&self, dc: HDC, chrome: &Chrome, update: HRGN, dirty: RECT) {
         let layout = &chrome.layout;
         let s = chrome.scale;
         let theme = self.theme;
         chrome::fill(dc, layout.all, theme.window);
+        if dirty.top >= chrome::box_rect(layout.status).top {
+            self.draw_status(dc, chrome);
+            return;
+        }
         chrome::fill(dc, layout.rail, theme.panel);
         chrome::fill(dc, layout.stage, theme.stage);
         self.draw_canvas(dc, update);
@@ -1438,17 +1839,34 @@ impl State {
             Area::new(layout.stage.x - s, layout.stage.y, s, layout.stage.height),
             theme.line,
         );
-        chrome::fill(
-            dc,
-            Area::new(0.0, layout.status.y, layout.all.width, s),
-            theme.line,
-        );
+        if chrome::visible(dc, layout.status) {
+            self.draw_status(dc, chrome);
+        }
         let title = self
             .filename
             .as_ref()
             .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy());
         let title = title.as_deref().unwrap_or("ScreenShotTool");
+        let zoom = format!("{}%", (self.zoom * 100.0).round() as i32);
+        chrome.chrome_text(
+            dc,
+            theme,
+            title,
+            &format!("{} / {}", self.doc.position + 1, self.doc.len()),
+            &zoom,
+        );
+    }
+
+    fn draw_status(&self, dc: HDC, chrome: &Chrome) {
+        let layout = &chrome.layout;
+        let s = chrome.scale;
+        let theme = self.theme;
+        chrome::fill(
+            dc,
+            Area::new(0.0, layout.status.y, layout.all.width, s),
+            theme.line,
+        );
         let zoom = format!("{}%", (self.zoom * 100.0).round() as i32);
         let area = self.doc.area();
         let mut metrics = format!(
@@ -1458,7 +1876,9 @@ impl State {
         if let Some(p) = self.cursor {
             metrics.push_str(&format!("  ·  {}, {}", p.X as i32, p.Y as i32));
         }
-        let hint = if self.status.is_empty() {
+        let hint = if self.status.is_empty() && self.tool == Tool::Select && self.can_paste() {
+            "Ctrl+V để dán ảnh  ·  Ctrl+O để mở ảnh"
+        } else if self.status.is_empty() {
             chrome::TOOL_HINTS[self.tool as usize]
         } else {
             &self.status
@@ -1484,14 +1904,7 @@ impl State {
         } else {
             hint
         };
-        chrome.chrome_text(
-            dc,
-            theme,
-            title,
-            &format!("{} / {}", self.doc.position + 1, self.doc.len()),
-            &zoom,
-            (hint, &metrics),
-        );
+        chrome.status_text(dc, theme, hint, &metrics);
     }
 
     fn draw_canvas(&self, dc: HDC, update: HRGN) {
@@ -1657,70 +2070,118 @@ impl State {
 enum Effect {
     None,
     Open,
+    Paste,
     About,
+    Appearance,
+    Context(POINT, [bool; 3]),
     Shortcuts,
-    Export(Action, RgbaImage, Option<PathBuf>),
+    Save,
+    Copy(Result<RgbaImage, String>),
+    Pin(RgbaImage),
     Color(u32, Theme),
     Error(&'static str, String),
+}
+
+// Choose the destination before rendering. Cancel and every failure leave the editor open.
+fn save_document(hwnd: HWND, cell: &RefCell<State>) {
+    let name = cell.borrow().filename.clone();
+    let result = files::choose_save(hwnd, name.as_deref()).and_then(|path| {
+        let Some(path) = path else {
+            return Ok(None);
+        };
+        let image = graphics::render(cell.borrow().doc.current())?;
+        files::save(&image, &path)?;
+        Ok(Some(path))
+    });
+    match result {
+        Ok(Some(path)) => {
+            let mut state = cell.borrow_mut();
+            state.doc.set_exported(true);
+            state.feedback(format!(
+                "Đã lưu {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
+            state.filename = Some(path);
+            unsafe {
+                SetWindowTextW(hwnd, wide(&state.window_title()).as_ptr());
+            }
+            if let Some(chrome) = &state.chrome {
+                state.invalidate_area(chrome.layout.header);
+            }
+        }
+        Ok(None) => {}
+        Err(error) => crate::tray::message(hwnd, "Không lưu được ảnh", &error),
+    }
 }
 
 fn run_effect(hwnd: HWND, cell: &RefCell<State>, effect: Effect) {
     match effect {
         Effect::None => {}
+        Effect::Paste => {
+            // Delayed clipboard rendering may pump messages. Hold no State
+            // borrow during the read and re-check the destination afterwards.
+            let result = crate::capture::read_image(hwnd);
+            let mut state = cell.borrow_mut();
+            if unsafe { IsWindow(hwnd) } != 0 && state.can_paste() {
+                match result.and_then(|image| state.replace_image(image, None)) {
+                    Ok(()) => state.feedback("Đã dán ảnh · Ctrl+S để lưu".into()),
+                    Err(error) => state.feedback(error),
+                }
+            }
+        }
         Effect::Open => {
             if let Some(path) = crate::tray::choose_image(hwnd) {
-                let result = crate::tray::load_image(&path)
-                    .and_then(|image| cell.borrow_mut().replace_image(image, path));
+                let result = crate::tray::load_image(&path).and_then(|image| {
+                    if cell.borrow().doc.needs_export() {
+                        open_named(image, Some(path))
+                    } else {
+                        cell.borrow_mut().replace_image(image, Some(path))
+                    }
+                });
                 if let Err(error) = result {
                     crate::tray::message(hwnd, "Không mở được ảnh", &error);
                 }
             }
         }
         Effect::About => crate::tray::show_about(hwnd),
-        Effect::Shortcuts => {
-            crate::tray::edit_shortcuts(hwnd);
-            cell.borrow_mut().load_preferences();
-            WINDOWS.with(|windows| {
-                for &window in windows.borrow().iter() {
-                    if window != hwnd {
-                        unsafe {
-                            PostMessageW(window, WM_SYNC, 0, 0);
-                        }
+        Effect::Context(point, flags) => {
+            use crate::tray::menu::{self, EditCommand as C};
+            if let Some(choice) = menu::editor_menu(hwnd, point, flags)
+                && unsafe { IsWindow(hwnd) } != 0
+            {
+                let action = match choice {
+                    C::Copy => Action::Copy,
+                    C::Save => Action::Save,
+                    C::Pin => Action::Pin,
+                    C::Undo => Action::Undo,
+                    C::Redo => Action::Redo,
+                    C::Fit => Action::Fit,
+                    C::Appearance => Action::Theme,
+                    C::Delete => {
+                        let mut state = cell.borrow_mut();
+                        state.remove_selected();
+                        state.refresh_controls();
+                        state.invalidate();
+                        return;
                     }
-                }
-            });
-        }
-        Effect::Export(action, image, name) => {
-            let status = match action {
-                Action::Save => match files::choose_save(hwnd, name.as_deref()) {
-                    Ok(Some(path)) => files::save(&image, &path).map(|()| {
-                        format!(
-                            "Đã lưu {}",
-                            path.file_name().unwrap_or_default().to_string_lossy()
-                        )
-                    }),
-                    Ok(None) => return,
-                    Err(error) => Err(error),
-                },
-                Action::Copy => {
-                    crate::capture::copy_image(&image).map(|()| "Đã sao chép ảnh".into())
-                }
-                Action::Pin => crate::capture::pin(image).map(|()| "Đã ghim ảnh".into()),
-                _ => return,
-            };
-            match status {
-                Ok(message) => cell.borrow_mut().feedback(message),
-                Err(error) => crate::tray::message(
-                    hwnd,
-                    match action {
-                        Action::Save => "Không lưu được ảnh",
-                        Action::Pin => "Không ghim được ảnh",
-                        _ => "Không sao chép được ảnh",
-                    },
-                    &error,
-                ),
+                };
+                let next = cell.borrow_mut().command(action);
+                run_effect(hwnd, cell, next);
             }
         }
+        Effect::Appearance => crate::tray::appearance(hwnd),
+        Effect::Shortcuts => crate::tray::edit_shortcuts(hwnd),
+        Effect::Save => {
+            save_document(hwnd, cell);
+        }
+        Effect::Copy(rendered) => {
+            let result = rendered.and_then(|image| crate::capture::copy_image(&image));
+            cell.borrow_mut().finish_copy(result);
+        }
+        Effect::Pin(image) => match crate::capture::pin(image) {
+            Ok(()) => cell.borrow_mut().feedback("Đã ghim ảnh".into()),
+            Err(error) => crate::tray::message(hwnd, "Không ghim được ảnh", &error),
+        },
         Effect::Color(color, theme) => match color_dialog::choose(hwnd, color, theme) {
             Ok(Some(rgb)) => cell.borrow_mut().change_color(rgb),
             Ok(None) => {}
@@ -1798,10 +2259,25 @@ unsafe extern "system" fn window_proc(
         }
         Rc::increment_strong_count(raw);
         let cell = Rc::from_raw(raw);
+        if message == WM_ACTIVATE && wparam & 0xffff != WA_INACTIVE as usize {
+            WINDOWS.with_borrow_mut(|list| {
+                if list.last() != Some(&hwnd)
+                    && let Some(i) = list.iter().position(|&win| win == hwnd)
+                {
+                    list[i..].rotate_left(1);
+                }
+            });
+        }
         if message == WM_NCDESTROY {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             drop(Rc::from_raw(raw));
-            WINDOWS.with(|windows| windows.borrow_mut().retain(|&window| window != hwnd));
+            WINDOWS.with(|windows| {
+                let mut windows = windows.borrow_mut();
+                windows.retain(|&window| window != hwnd);
+                if windows.is_empty() {
+                    crate::seasons::release_editor_cache();
+                }
+            });
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
         let outcome = if let Ok(mut state) = cell.try_borrow_mut() {
@@ -1834,19 +2310,71 @@ fn dispatch(
                 chrome.theme_scrollbars(state.theme);
                 state.chrome = Some(chrome);
                 state.theme.apply(hwnd);
+                SetTimer(hwnd, SEASON_TIMER, crate::seasons::until_midnight(), None);
                 WINDOWS.with(|windows| windows.borrow_mut().push(hwnd));
                 state.layout();
                 state.refresh_controls();
             }
-            WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYNC => state.load_preferences(),
-            WM_ACTIVATE if wparam & 0xffff != WA_INACTIVE as usize => {
+            WM_TIMER if wparam == SEASON_TIMER => {
                 state.load_preferences();
-                return None;
+                SetTimer(hwnd, SEASON_TIMER, crate::seasons::until_midnight(), None);
+            }
+            WM_TIMECHANGE => {
+                state.load_preferences();
+                SetTimer(hwnd, SEASON_TIMER, crate::seasons::until_midnight(), None);
+            }
+            WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYNC => state.load_preferences(),
+            // Modal dialogs notify us on commit. Reactivation alone changes no pixels.
+            WM_NCHITTEST => {
+                result = DefWindowProcW(hwnd, message, wparam, lparam);
+                if result == HTCLIENT as isize
+                    && let Some(chrome) = &state.chrome
+                {
+                    let p = hwnd_at(hwnd, lparam);
+                    if chrome.layout.header.contains(p)
+                        && ChildWindowFromPointEx(
+                            hwnd,
+                            POINT {
+                                x: p.X as i32,
+                                y: p.Y as i32,
+                            },
+                            CWP_SKIPINVISIBLE,
+                        ) == hwnd
+                    {
+                        result = HTCAPTION as isize;
+                    }
+                }
             }
             WM_GETMINMAXINFO => {
                 if lparam != 0 {
                     let info = &mut *(lparam as *mut MINMAXINFO);
                     let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+                    // A resizable popup defaults to the entire display. Preserve its
+                    // invisible resize border while excluding the taskbar on any edge.
+                    let mut bounds = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    if GetMonitorInfoW(
+                        MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                        &mut bounds,
+                    ) != 0
+                    {
+                        let work = bounds.rcWork;
+                        let display = bounds.rcMonitor;
+                        let mut frame = RECT::default();
+                        windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi(
+                            &mut frame,
+                            GetWindowLongW(hwnd, GWL_STYLE) as u32,
+                            0,
+                            0,
+                            GetDpiForWindow(hwnd).max(96),
+                        );
+                        info.ptMaxPosition.x = work.left - display.left + frame.left;
+                        info.ptMaxPosition.y = work.top - display.top + frame.top;
+                        info.ptMaxSize.x = work.right - work.left + frame.right - frame.left;
+                        info.ptMaxSize.y = work.bottom - work.top + frame.bottom - frame.top;
+                    }
                     info.ptMinTrackSize.x = (690.0 * dpi) as i32;
                     info.ptMinTrackSize.y = (500.0 * dpi) as i32;
                 }
@@ -1867,20 +2395,63 @@ fn dispatch(
                 );
                 state.layout();
             }
-            WM_SIZE if wparam != SIZE_MINIMIZED as usize => state.layout(),
+            WM_SIZE if wparam == SIZE_MINIMIZED as usize => {
+                state.paint_buffer = None;
+                *state.canvas_base.get_mut() = CanvasBase::default();
+                *state.button_buffer.get_mut() = None;
+            }
+            WM_SIZE => state.layout(),
             WM_ERASEBKGND => result = 1,
             WM_PAINT => state.paint(),
+            WM_CONTEXTMENU
+                if wparam == hwnd as usize && state.drag.is_none() && state.text.is_none() =>
+            {
+                let mut point = POINT {
+                    x: lparam as i16 as i32,
+                    y: (lparam >> 16) as i16 as i32,
+                };
+                if lparam == -1 {
+                    point = POINT {
+                        x: (state.view.x + state.view.width / 2.) as i32,
+                        y: (state.view.y + state.view.height / 2.) as i32,
+                    };
+                    ClientToScreen(hwnd, &mut point);
+                }
+                effect = Effect::Context(
+                    point,
+                    [
+                        state.doc.position > 0,
+                        state.doc.can_redo(),
+                        !state.selected.is_empty(),
+                    ],
+                );
+            }
+            WM_MEASUREITEM
+                if lparam != 0
+                    && crate::tray::menu::measure(
+                        &mut *(lparam as *mut windows_sys::Win32::UI::Controls::MEASUREITEMSTRUCT),
+                    ) =>
+            {
+                result = 1
+            }
+            WM_DRAWITEM
+                if lparam != 0 && crate::tray::menu::draw(&*(lparam as *const DRAWITEMSTRUCT)) =>
+            {
+                result = 1
+            }
             WM_DRAWITEM => {
                 if let Some(chrome) = &state.chrome {
                     let draw = &*(lparam as *const DRAWITEMSTRUCT);
-                    chrome.draw_button(
-                        draw,
-                        state.theme,
-                        state.tool,
-                        state.color,
-                        state.width,
-                        state.current_background(),
-                    );
+                    PaintBuffer::control(&state.button_buffer, draw, |item| {
+                        chrome.draw_button(
+                            item,
+                            state.theme,
+                            state.tool,
+                            state.color,
+                            state.width,
+                            state.current_background(),
+                        );
+                    });
                     result = 1;
                 }
             }
@@ -1905,6 +2476,7 @@ fn dispatch(
                 SetBkColor(dc, colorref(background));
                 result = brush as LRESULT;
             }
+            WM_COMMAND if IsWindowEnabled(hwnd) == 0 => return Some((0, Effect::None)),
             WM_COMMAND => {
                 let id = wparam & 0xffff;
                 let code = (wparam >> 16) as u32;
@@ -1966,13 +2538,17 @@ fn dispatch(
                 state.cursor = None;
                 state.cursor_screen = None;
             }
-            WM_MOUSEWHEEL => state.wheel(
-                hwnd_at(hwnd, lparam),
-                ((wparam >> 16) as i16 as i32 / 120).clamp(-8, 8),
-            ),
+            WM_MOUSEWHEEL => state.wheel(hwnd_at(hwnd, lparam), wparam),
+            WM_TIMER if wparam == WIDTH_TIMER => state.flush_width(),
+            WM_DESTROY => {
+                state.flush_width();
+                return None;
+            }
             WM_CAPTURECHANGED | WM_CANCELMODE => {
-                state.drag = None;
-                state.invalidate();
+                if state.drag.take().is_some() {
+                    state.invalidate_area(state.view);
+                }
+                return None;
             }
             WM_SETCURSOR if lparam as u16 == HTCLIENT as u16 => {
                 let mut p = POINT::default();
@@ -2005,13 +2581,22 @@ fn dispatch(
                 result = 1;
             }
             WM_HSCROLL | WM_VSCROLL if lparam != 0 => {
-                state.scroll(lparam as HWND, wparam as u16 as i32)
+                state.scroll(lparam as HWND, wparam as u16 as i32, None)
+            }
+            WM_SCROLL_TO if lparam != 0 => {
+                state.scroll(lparam as HWND, SB_THUMBTRACK, Some(wparam as i32))
             }
             WM_KEYDOWN | WM_SYSKEYDOWN | WM_EDITOR_KEY => {
                 effect = state.key(wparam as u32, modifiers())?;
                 result = 1;
             }
             WM_EDIT_FINISH => state.finish_text(wparam != 0),
+            WM_WIDTH_SLIDER if wparam == 0 => {
+                if let Some(start) = state.slider_start.take() {
+                    state.width = start;
+                    state.refresh_width();
+                }
+            }
             WM_WIDTH_SLIDER => state.slider(wparam as i32, lparam != 0),
             WM_WIDTH_FINISH => {
                 if wparam != 0
@@ -2027,9 +2612,11 @@ fn dispatch(
             WM_TIMER if wparam == STATUS_TIMER => {
                 KillTimer(hwnd, STATUS_TIMER);
                 state.status.clear();
-                state.invalidate();
+                state.invalidate_status();
             }
-            WM_CLOSE => return None,
+            WM_TIMER if wparam == COPY_TIMER => state.reset_copy(),
+            WM_FLUSH_WIDTH => state.flush_width(),
+            WM_CLOSE if IsWindowEnabled(hwnd) == 0 => return Some((0, Effect::None)),
             _ => return None,
         }
     }
@@ -2050,6 +2637,9 @@ unsafe extern "system" fn child_proc(
         let editor = id == EDIT_FIELD;
         let width = id == chrome::WIDTH_FIELD;
         let slider = chrome::action_from_id(id) == Some(Action::Stroke);
+        if message == WM_ERASEBKGND && chrome::action_from_id(id).is_some() {
+            return 1;
+        }
         match message {
             WM_NCDESTROY => {
                 RemoveWindowSubclass(hwnd, Some(child_proc), 1);
@@ -2136,22 +2726,12 @@ unsafe extern "system" fn child_proc(
                 InvalidateRect(parent, &frame, 0);
             }
             WM_MOUSEWHEEL if chrome::action_from_id(id) == Some(Action::Custom) => {
-                let direction = ((wparam >> 16) as i16).signum() as i32;
-                let raw = GetWindowLongPtrW(parent, GWLP_USERDATA) as *const RefCell<State>;
-                if let Some(cell) = raw.as_ref()
-                    && let Ok(mut state) = cell.try_borrow_mut()
-                {
-                    let previous = SWATCHES
-                        .iter()
-                        .position(|&color| color == state.color)
-                        .unwrap_or(0);
-                    let next =
-                        (previous as i32 + direction).rem_euclid(SWATCHES.len() as i32) as usize;
-                    state.change_color(SWATCHES[next]);
-                }
-                return 0;
+                return SendMessageW(parent, message, wparam, lparam);
             }
             _ => {}
+        }
+        if slider && message == WM_CAPTURECHANGED {
+            SendMessageW(parent, WM_WIDTH_SLIDER, 0, 0);
         }
         if slider
             && (message == WM_LBUTTONDOWN
@@ -2183,5 +2763,154 @@ unsafe extern "system" fn child_proc(
             return 0;
         }
         DefSubclassProc(hwnd, message, wparam, lparam)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blank_sheet_uses_seasonal_dark_paper_and_respects_system_contrast() {
+        for (i, season) in crate::seasons::KEYS.iter().enumerate() {
+            let mut theme = Theme::from_config(&json!({"season":season,"theme":"dark"}));
+            if !theme.high_contrast {
+                assert_eq!(blank_color(theme), crate::seasons::COLORS[2 * i + 1][1]);
+                let [_, r, g, b] = theme.panel.to_be_bytes();
+                let canvas = blank_canvas(theme);
+                assert_eq!(canvas.dimensions(), (1280, 720));
+                assert_eq!(canvas.get_pixel(0, 0).0, [r, g, b, 255]);
+                assert_eq!(canvas.get_pixel(1279, 719).0, [r, g, b, 255]);
+                theme.dark = false;
+                assert_eq!(blank_color(theme), 0xffffff);
+            }
+            theme.high_contrast = true;
+            theme.window = 0x123456;
+            assert_eq!(blank_color(theme), 0x123456);
+        }
+    }
+
+    #[test]
+    fn paste_only_targets_an_untouched_tray_canvas() {
+        assert!(graphics::initialize());
+        let canvas = || RgbaImage::new(24, 24);
+        let mut state = State::new(Source::Blank).unwrap();
+        let paste =
+            |s: &mut State| matches!(s.key(u32::from(b'V'), MOD_CONTROL), Some(Effect::Paste));
+        assert!(paste(&mut state));
+        state.crop = Some(Area::new(1., 2., 3., 4.));
+        assert!(!paste(&mut state));
+        state.crop = None;
+        state.doc.commit(vec![]);
+        assert!(!paste(&mut state));
+        assert!(state.doc.undo());
+        assert!(!paste(&mut state)); // Redo history must not be discarded.
+        assert!(!paste(
+            &mut State::new(Source::Image(canvas(), None)).unwrap()
+        ));
+        assert!(!paste(&mut State::new(Source::Recovery(canvas())).unwrap()));
+    }
+
+    #[test]
+    fn ctrl_v_pastes_png_into_the_same_hidden_editor() {
+        assert!(graphics::initialize() && register());
+        let mut state = Some(State::new(Source::Blank).unwrap());
+        unsafe {
+            // Use the real editor procedure with a hidden window and simulated clipboard results.
+            let hwnd = CreateWindowExW(
+                0,
+                CLASS,
+                w!("Paste test"),
+                WS_POPUP,
+                0,
+                0,
+                1180,
+                740,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                (&mut state as *mut Option<State>).cast(),
+            );
+            assert!(!hwnd.is_null());
+            let cell = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<State>);
+            // Only change key state on the test thread. The test clipboard
+            // supplies PNG bytes without touching the user's clipboard.
+            let mut old = [0u8; 256];
+            assert_ne!(GetKeyboardState(old.as_mut_ptr()), 0);
+            let mut keys = [0u8; 256];
+            keys[VK_CONTROL as usize] = 128;
+            let paste = |data| {
+                crate::capture::TEST_CLIPBOARD.set(Some(data));
+                assert_ne!(SetKeyboardState(keys.as_ptr()), 0);
+                SendMessageW(hwnd, WM_KEYDOWN, b'V' as usize, 1);
+                SetKeyboardState(old.as_ptr());
+            };
+            let dark = Theme::from_config(&json!({"theme":"dark","season":"noel"}));
+            let light = Theme::new(false);
+            for theme in [light, dark] {
+                cell.borrow_mut().set_theme(theme);
+                let s = cell.borrow();
+                let [_, r, g, b] = blank_color(theme).to_be_bytes();
+                assert_eq!(
+                    s.doc.current().base.bgra().get_pixel(512, 320).0,
+                    [b, g, r, 255]
+                );
+                assert!(s.can_paste());
+            }
+            paste(vec![0; 8]);
+            assert!(cell.borrow().can_paste());
+            assert!(crate::capture::TEST_CLIPBOARD.take().is_none());
+            let image = RgbaImage::from_pixel(61, 38, image::Rgba([145, 92, 18, 127]));
+            paste(crate::settings::encode_png(&image).unwrap());
+            cell.borrow_mut().set_theme(light);
+            {
+                let state = cell.borrow();
+                let pixels = state.doc.current().base.bgra();
+                assert_eq!(pixels.dimensions(), image.dimensions());
+                assert_eq!(pixels.get_pixel(19, 27).0, [18, 92, 145, 127]);
+                assert!(state.doc.needs_export() && state.fit && !state.can_paste());
+                assert!(state.filename.is_none() && state.status.contains("Ctrl+S"));
+            }
+            paste(vec![0; 8]);
+            assert!(crate::capture::TEST_CLIPBOARD.take().is_some());
+            assert!(DestroyWindow(hwnd) != 0);
+        }
+    }
+
+    #[test]
+    fn copy_button_tracks_result_and_resets_without_touching_the_clipboard() {
+        assert!(graphics::initialize() && register());
+        let mut state = Some(State::new(Source::Recovery(RgbaImage::new(24, 24))).unwrap());
+        unsafe {
+            // Use the real editor procedure with a hidden window and simulated clipboard results.
+            let hwnd = CreateWindowExW(
+                0,
+                CLASS,
+                w!("Copy test"),
+                WS_POPUP,
+                0,
+                0,
+                1180,
+                740,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                (&mut state as *mut Option<State>).cast(),
+            );
+            assert!(!hwnd.is_null());
+            let cell = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<State>);
+            let button = GetDlgItem(hwnd, 1002);
+            assert_eq!(read_text(button), "Sao chép");
+            cell.borrow_mut().finish_copy(Err("busy".into()));
+            assert!(cell.borrow().doc.needs_export());
+            assert_eq!(read_text(button), "Thử lại");
+            cell.borrow_mut().finish_copy(Ok(()));
+            assert!(!cell.borrow().doc.needs_export());
+            assert_eq!(read_text(button), "Đã chép");
+            cell.borrow_mut().finish_copy(Ok(()));
+            SendMessageW(hwnd, WM_TIMER, COPY_TIMER, 0);
+            assert_eq!(read_text(button), "Sao chép");
+            assert!(DestroyWindow(hwnd) != 0);
+        }
     }
 }

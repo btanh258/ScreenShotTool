@@ -145,23 +145,6 @@ fn writable_key(path: &str) -> Result<Key, String> {
     }
 }
 
-pub(super) fn dark_theme() -> bool {
-    let mut mode = 1u32;
-    let mut size = std::mem::size_of_val(&mode) as u32;
-    let result = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").as_ptr(),
-            wide("AppsUseLightTheme").as_ptr(),
-            RRF_RT_REG_DWORD,
-            null_mut(),
-            (&mut mode as *mut u32).cast(),
-            &mut size,
-        )
-    };
-    result == ERROR_SUCCESS && mode == 0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
