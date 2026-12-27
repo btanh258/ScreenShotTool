@@ -1,51 +1,80 @@
 # ScreenShotTool
 
-Ứng dụng Rust dành cho Windows 10/11 x64 để chụp, chỉnh sửa và chú thích ảnh màn hình.
+Chụp màn hình, chú thích và ghim ảnh trên **Windows 10/11 x64**. Ứng dụng viết bằng Rust, chạy trực tiếp từ một tệp EXE và có giao diện tiếng Việt.
 
-Tải [ScreenShotTool.exe](https://github.com/btanh258/ScreenShotTool/releases/latest/download/ScreenShotTool.exe) và chạy trực tiếp. Nhấn **Alt+X** để chụp màn hình.
+**[Tải ScreenShotTool.exe](https://github.com/btanh258/ScreenShotTool/releases/latest/download/ScreenShotTool.exe)** · [Bản phát hành mới nhất](https://github.com/btanh258/ScreenShotTool/releases/latest) · [Lịch sử phiên bản](https://github.com/btanh258/ScreenShotTool/releases)
 
-## Trình chỉnh sửa và giao diện theo mùa
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/editor-dark.png">
+  <img src="docs/images/editor-light.png" alt="Trình chỉnh sửa ScreenShotTool đang mở ảnh chụp bảng chọn sáu giao diện theo mùa" width="100%">
+</picture>
 
-Nhấp chuột phải vào biểu tượng khay hệ thống. Rê chuột lên bức tranh đầu menu để hiện **Mở trình chỉnh sửa**, rồi bấm vào tranh. Ứng dụng đưa cửa sổ dùng gần nhất lên trước hoặc mở một trang trống 1280 × 720 px.
+[Xem bản sáng · Trung thu](docs/images/editor-light.png) · [Xem bản tối · Giáng sinh](docs/images/editor-dark.png)
 
-- Nhấn **Ctrl+V** trên trang trống chưa chỉnh sửa để dán ảnh hoặc tệp ảnh vừa sao chép. Ảnh dán giữ kích thước gốc. Dùng **Ctrl+O** để mở tệp và **Ctrl+S** để lưu.
-- Để đổi giao diện, bấm biểu tượng chủ đề trên thanh công cụ hoặc nhấp chuột phải trong trình chỉnh sửa và chọn **Giao diện**. Bấm **Áp dụng** để lưu.
-- Ở chế độ tối, trang trống dùng màu nền của chủ đề. Nền này được giữ khi vẽ, lưu hoặc sao chép. Đổi chủ đề chỉ đổi màu trang trống chưa chỉnh sửa.
+## Chụp ảnh đầu tiên
 
-Thanh cuộn ngang, dọc và thanh cuộn bảng thuộc tính dùng toàn bộ chiều dài cho rãnh và tay nắm. Bấm vào rãnh để cuộn một trang hoặc kéo tay nắm để di chuyển liên tục. Khi bật chế độ tương phản cao của Windows, ứng dụng dùng thanh cuộn hệ thống.
+1. Mở **ScreenShotTool.exe**. Ứng dụng chạy trong khay hệ thống. Nhấn **Alt+X** hoặc nhấp chuột phải vào biểu tượng khay và chọn **Chụp màn hình**.
+2. Rê chuột để xem khung chọn. Bấm để chụp phần đang được viền hoặc kéo để chọn vùng tùy ý.
+3. Ảnh được sao chép vào clipboard và lưu trong **Ảnh gần đây**. Dán ảnh vào ứng dụng khác hoặc chọn **Chỉnh sửa** hay **Ghim** ngay trên thông báo.
 
-Hai cửa sổ **Giao diện** và **Giới thiệu** luôn nổi trên cùng và có mục riêng trên thanh tác vụ.
+| Khi đang chọn vùng | Thao tác |
+| --- | --- |
+| Mở rộng khung từ một nút ra cả bảng hoặc cửa sổ | Cuộn xuống |
+| Thu hẹp khung chọn | Cuộn lên |
+| Chụp cửa sổ hoặc menu dưới con trỏ | **Space** |
+| Chụp toàn bộ màn hình | **Enter** |
+| Hủy chụp | **Esc** |
 
-**Tự đổi theo mùa** chọn chủ đề theo tháng trên máy. Tháng 1–2 là Tết Việt, 3–4 là Hoa ban Tây Bắc, 5–6 là Biển mùa hè, 7–8 là Thu lá vàng, 9–10 là Trung thu và 11–12 là Giáng sinh. Bạn cũng có thể giữ cố định một chủ đề. Chế độ **Theo Windows**, **Sáng** hoặc **Tối** hoạt động độc lập với lựa chọn mùa.
+Để chụp menu đang mở, chọn **Chụp sau** trong menu khay rồi chọn 3, 5 hoặc 10 giây. Để thay **Alt+X**, vào **Giới thiệu → Gán phím tắt**.
 
-### Thông báo và xác nhận
+## Chỉnh sửa và lưu ảnh
 
-Hộp thoại thông báo, xác nhận xóa lịch sử và cập nhật dùng giao diện theo mùa. Hủy là lựa chọn mặc định khi xác nhận. Esc và nút × cũng hủy thao tác. Khi mở hoặc lưu tệp, ứng dụng giữ trình duyệt tệp Windows và dùng màu thanh tiêu đề theo chủ đề trên các phiên bản Windows hỗ trợ.
+Bấm vào bức tranh ở đầu menu khay để **Mở trình chỉnh sửa**. Nếu có nhiều cửa sổ, ứng dụng đưa cửa sổ vừa dùng lên trước. Nếu chưa có cửa sổ nào, bạn sẽ thấy trang trống 1280 × 720 px.
 
-### Sao chép và đóng ảnh
+- **Ctrl+V** dán ảnh hoặc tệp ảnh đã sao chép vào trang trống chưa chỉnh sửa. Ảnh giữ kích thước gốc. **Ctrl+O** mở ảnh từ máy.
+- Dùng bút, dạ quang, mũi tên, hình chữ nhật, hình oval và văn bản để chú thích. Bạn cũng có thể cắt, làm mờ, lật hoặc xoay ảnh.
+- **Ctrl+C** sao chép ảnh. Nút **Sao chép** hiển thị kết quả trong hai giây. Nếu sao chép thất bại, bấm **Thử lại** ngay trên nút.
+- **Ctrl+S** lưu ảnh dưới dạng PNG, WebP, JPEG hoặc BMP.
 
-- Bấm **Sao chép**, nhấn **Ctrl+C** hoặc dùng menu chuột phải. Nút phản hồi trong 2 giây. Nếu nút hiện **Thử lại**, hãy bấm lại để sao chép.
-- Đóng cửa sổ hoặc thoát ứng dụng sẽ bỏ thay đổi chưa lưu ngay, không hỏi xác nhận. Dùng **Ctrl+S** nếu cần giữ ảnh. Clipboard có thể bị ghi đè.
-- Khi ảnh đang sửa chưa được lưu hoặc sao chép, mở ảnh khác vẫn tạo cửa sổ riêng.
-- Nếu cả clipboard và lịch sử đều không nhận được ảnh chụp, trình chỉnh sửa sẽ mở để bạn lưu thủ công, kể cả khi đã tắt thông báo.
-- Lịch sử tự giữ 20 ảnh chụp gần nhất theo tên do ứng dụng tạo. Lệnh xóa lịch sử sẽ hỏi lại trước khi xóa. Lưu ảnh cần giữ lâu dài ở thư mục khác.
-- Nếu tệp cấu hình chính bị lỗi JSON, lần ghi cài đặt sau sẽ tạo bản sao đuôi .bak bên cạnh tệp cũ trước khi phục hồi.
+> **Lưu ý**
+>
+> Đóng trình chỉnh sửa hoặc thoát ứng dụng sẽ bỏ thay đổi chưa lưu mà không hỏi lại. Hãy nhấn **Ctrl+S** để giữ bản chỉnh sửa. Mở tệp khác khi ảnh hiện tại chưa được lưu hoặc sao chép sẽ tạo cửa sổ riêng.
 
-## Tải và sử dụng
+## Sáu giao diện theo mùa
 
-Để cập nhật, nhấp chuột phải vào biểu tượng ScreenShotTool trong khay hệ thống, chọn **Kiểm tra cập nhật** rồi đồng ý tải và khởi động lại. Riêng v1.6.0 cần cập nhật lên v1.6.1 trước, sau đó chọn **Kiểm tra cập nhật** lần nữa để lên bản mới nhất.
+Trong trình chỉnh sửa, bấm biểu tượng chủ đề trên thanh công cụ hoặc nhấp chuột phải và chọn **Giao diện**. Chọn một chủ đề để dùng quanh năm hoặc bật **Tự đổi theo mùa** theo tháng trên máy. Chọn **Theo Windows**, **Sáng** hoặc **Tối** rồi bấm **Áp dụng**.
 
-Để cài mới, tải và chạy [ScreenShotTool.exe](https://github.com/btanh258/ScreenShotTool/releases/latest/download/ScreenShotTool.exe). Nhấn **Alt+X** hoặc chọn **Chụp màn hình** từ biểu tượng trong khay hệ thống.
+| Tháng | Chủ đề | Tháng | Chủ đề |
+| --- | --- | --- | --- |
+| 1–2 | Tết Việt | 7–8 | Thu lá vàng |
+| 3–4 | Hoa ban Tây Bắc | 9–10 | Trung thu |
+| 5–6 | Biển mùa hè | 11–12 | Giáng sinh |
 
-- Rê chuột để xem khung chọn, nhấp chuột trái để chụp hoặc kéo để tự chọn vùng.
-- Cuộn xuống để mở rộng vùng chọn, cuộn lên để thu lại. Chẳng hạn, từ một nút bạn có thể chọn cả bảng chứa nút rồi đến cửa sổ. Với menu con, cuộn xuống để lấy cả cụm menu.
-- Nhấn **Space** để chụp cửa sổ hoặc menu dưới con trỏ, **Enter** để chụp toàn bộ màn hình và **Esc** để hủy.
+Chủ đề áp dụng cho biểu tượng khay, menu chuột phải, thanh tiêu đề, công cụ, thông báo và hộp thoại của ứng dụng. Hai cửa sổ **Giao diện** và **Giới thiệu** luôn nổi trên cùng.
 
-Trong menu khay hệ thống, mở **Vị trí thông báo** và tắt công tắc **Hiện thông báo sau khi chụp** để ẩn cửa sổ xem trước. Các vị trí sẽ mờ đi và dấu chọn vẫn đánh dấu vị trí đã lưu. Ảnh vẫn được sao chép vào clipboard và lưu trong **Ảnh gần đây**. Ứng dụng nhớ lựa chọn này sau khi khởi động lại. Nếu cả sao chép và lưu đều thất bại, trình chỉnh sửa sẽ mở để bạn có thể lưu ảnh thủ công.
+- Trong chế độ tối, nền trang trống dùng màu của chủ đề. Khi vẽ lên trang, màu nền này sẽ được lưu và sao chép cùng ảnh. Đổi giao diện chỉ đổi nền trang trống chưa chỉnh sửa.
+- Bấm vào rãnh thanh cuộn để cuộn một trang hoặc kéo tay nắm để di chuyển liên tục. Khi bật tương phản cao, ứng dụng dùng thanh cuộn hệ thống.
+- Hộp thoại mở và lưu tệp dùng trình duyệt tệp của Windows.
 
-Khi thông báo chụp màn hình xuất hiện, kéo phần thân thông báo đến vị trí mong muốn rồi thả chuột để lưu cho lần chụp sau. Trong menu khay, mở **Vị trí thông báo** để chọn một trong bốn góc màn hình hoặc chọn lại **Vị trí tùy chỉnh** đã lưu. Chọn **Góc dưới bên phải** để khôi phục vị trí mặc định.
+## Thông báo và lịch sử
 
-Ứng dụng mặc định lưu cài đặt và lịch sử chụp trong `%APPDATA%\ScreenShotTool`. Nếu đang dùng v1.5.3, hãy thoát ứng dụng từ khay hệ thống, tải tệp mới và chạy từ thư mục của bản cũ để giữ cài đặt và lịch sử đã lưu tại đó.
+Kéo phần thân thông báo sau khi chụp để lưu vị trí mới. Trong menu khay, chọn **Vị trí thông báo** để đặt lại một trong bốn góc, chọn **Vị trí tùy chỉnh** hoặc tắt **Hiện thông báo sau khi chụp**. Khi tắt thông báo, ứng dụng vẫn sao chép ảnh và lưu lịch sử.
+
+**Ảnh gần đây** giữ 20 ảnh chụp gần nhất. Ứng dụng hỏi trước khi xóa lịch sử. Nếu cả clipboard và lịch sử đều không nhận được ảnh, trình chỉnh sửa sẽ mở để bạn lưu thủ công.
+
+Mặc định, cài đặt và lịch sử nằm trong `%APPDATA%\ScreenShotTool`. Nếu tệp cấu hình bị lỗi JSON, lần ghi cài đặt sau sẽ tạo bản sao `.bak` trước khi phục hồi.
+
+## Cập nhật
+
+Nhấp chuột phải vào biểu tượng khay, chọn **Kiểm tra cập nhật** rồi xác nhận tải và khởi động lại. Nếu tải thủ công, bạn có thể đối chiếu mã SHA-256 của EXE với [SHA256SUMS.txt](https://github.com/btanh258/ScreenShotTool/releases/latest/download/SHA256SUMS.txt).
+
+<details>
+<summary>Nâng cấp từ v1.6.0 hoặc v1.5.3</summary>
+
+- **v1.6.0** cần cập nhật lên v1.6.1 trước, sau đó chọn **Kiểm tra cập nhật** lần nữa.
+- **v1.5.3** cần thoát ứng dụng từ khay hệ thống, tải EXE mới và chạy từ thư mục của bản cũ để giữ cài đặt và lịch sử đã lưu tại đó.
+
+</details>
 
 ## Chọn màu trong trình chỉnh sửa
 

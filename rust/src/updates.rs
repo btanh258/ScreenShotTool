@@ -93,7 +93,7 @@ fn check_release(window: HWND) -> Result<(), String> {
         return Ok(());
     }
     let prompt = format!(
-        "Cập nhật từ {} lên {} và khởi động lại ScreenShotTool?\nBản chính thức có thể không có giao diện theo mùa.",
+        "Cập nhật từ {} lên {} và khởi động lại ScreenShotTool?",
         env!("CARGO_PKG_VERSION"),
         release.version,
     );
