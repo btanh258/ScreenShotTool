@@ -90,6 +90,8 @@ Mặc định, cài đặt và lịch sử nằm trong `%APPDATA%\ScreenShotTool
 
 ## Cập nhật
 
+Để ứng dụng tự tìm phiên bản mới, bật **Tự kiểm tra cập nhật** trong menu khay (mặc định tắt). Ứng dụng kiểm tra sau khoảng một phút khi bật hoặc khởi động và sau đó mỗi 24 giờ khi đang chạy. Không hiện hộp thoại nếu không có bản mới hoặc không kết nối được. Khi có bản mới, hãy lưu các chỉnh sửa trước khi đồng ý tải, kiểm tra và cài đặt. Chọn **Không** để hoãn.
+
 Nhấp chuột phải vào biểu tượng khay, chọn **Kiểm tra cập nhật** rồi xác nhận tải và khởi động lại. Nếu tải thủ công, bạn có thể đối chiếu mã SHA-256 của EXE với [SHA256SUMS.txt](https://github.com/btanh258/ScreenShotTool/releases/latest/download/SHA256SUMS.txt).
 
 <details>
@@ -123,6 +125,12 @@ python -m pip install "pywin32>=306,<313"
 python tests/verify_rust_update.py rust/target/release/ScreenShotTool.exe
 ```
 
-Workflow phát hành chạy khi đẩy tag ổn định trùng với phiên bản trong `rust/Cargo.toml`. Đối chiếu mã SHA-256 của tệp tải về với `SHA256SUMS.txt` đính kèm.
+### Phát hành từ nhánh main
+
+Trong kho chính `btanh258/ScreenShotTool`, **Rust release** đối chiếu `rust/` và `LICENSE` với nguồn bản ổn định gần nhất sau mỗi lần đẩy hoặc gộp vào `main`. Chỉ sửa tài liệu, kiểm thử bên ngoài `rust/` hoặc workflow không tạo bản trùng. PR và fork không phát hành. Khi nhiều lần đẩy liên tiếp, ưu tiên trạng thái mới nhất của `main`.
+
+- Nếu phiên bản trong `rust/Cargo.toml` và `rust/Cargo.lock` mới hơn bản đã phát hành, dùng số đó. Nếu không, tự tăng số cuối, ví dụ `v1.9.0` → `v1.9.1`. Để chọn phiên bản lớn hơn, cập nhật cả hai tệp trong PR. Khi cần, bot tạo commit chỉ dành cho tag để mã nguồn tải về và EXE cùng phiên bản; không ghi ngược vào `main`.
+- Ưu tiên ghi chú tiếng Việt trong `docs/releases/vX.Y.Z.md`. Nếu thiếu, bot tạo ghi chú từ lịch sử thay đổi. Giữ ba tệp `ScreenShotTool.exe`, `ScreenShotTool-LICENSE.txt`, `SHA256SUMS.txt`. Chỉ đặt **Latest** sau khi kiểm tra gói và đối chiếu kích thước, SHA-256 trên GitHub.
+- Cho phép GitHub Actions ghi **Contents** và tạo tag `v*` theo quy tắc của kho. Không cần PAT. Có thể vào **Actions → Rust release → Run workflow**, chọn `main` hoặc tag ổn định và giữ `validate_only` để chạy thử. Nếu lỗi sau khi tạo tag, chạy lại trên tag tương ứng, bỏ chọn `validate_only` để hoàn tất bản nháp. Không di chuyển tag. Vẫn hỗ trợ đẩy tag `vX.Y.Z` thủ công trùng phiên bản Cargo.
 
 Giấy phép [MIT](LICENSE). Xem thêm [thông báo bản quyền image-webp](rust/assets/image-webp-LICENSE-MIT).

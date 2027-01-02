@@ -33,6 +33,7 @@ pub(super) const EDITOR: u32 = 208;
 pub(super) const ABOUT: u32 = 205;
 pub(super) const EXIT: u32 = 206;
 pub(super) const TOGGLE_TOAST: u32 = 207;
+pub(super) const AUTO_UPDATE: u32 = 209;
 pub(super) const TOAST_POSITION: u32 = 210;
 pub(super) const TOAST_CUSTOM: u32 = TOAST_POSITION + placement::CORNERS.len() as u32;
 pub(super) const RECENT: u32 = 300;
@@ -521,6 +522,14 @@ pub(super) fn select(
     );
     menu.separator(root);
     menu.item(root, UPDATE, "Kiểm tra cập nhật", Some(Icon::Refresh));
+    menu.insert(
+        root,
+        AUTO_UPDATE,
+        "Tự kiểm tra cập nhật",
+        Trailing::Switch(crate::updates::automatic(config)),
+        Some(Icon::Bell),
+        null_mut(),
+    );
     menu.item(
         root,
         ABOUT,

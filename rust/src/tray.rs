@@ -46,6 +46,8 @@ const NOTIFICATION_TIMER: usize = 2;
 const MENU_FRAME_TIMER: usize = 3;
 const POPUP_TIMER: usize = 4;
 const SEASON_TIMER: usize = 5;
+const UPDATE_TIMER: usize = 6;
+const UPDATE_INTERVAL: u32 = 24 * 60 * 60 * 1000;
 const REFRESH_TRAY: u32 = WM_APP + 4;
 
 struct Delay {
@@ -339,6 +341,15 @@ fn register_hotkey(hwnd: HWND) {
     }
 }
 
+fn schedule_updates(hwnd: HWND, enabled: bool) {
+    unsafe {
+        KillTimer(hwnd, UPDATE_TIMER);
+        if enabled {
+            SetTimer(hwnd, UPDATE_TIMER, 60_000, None);
+        }
+    }
+}
+
 pub(crate) fn edit_shortcuts(owner: HWND) {
     let hwnd = WINDOW.get();
     if !hwnd.is_null() {
@@ -598,7 +609,14 @@ fn show_menu(hwnd: HWND, point: POINT) {
             }
         }
         menu::UPDATE => {
-            updates::check(hwnd);
+            updates::check(hwnd, false);
+        }
+        menu::AUTO_UPDATE => {
+            let enabled = !updates::automatic(&config);
+            match settings::set(updates::AUTO_KEY, enabled.into()) {
+                Ok(()) => schedule_updates(hwnd, enabled),
+                Err(error) => message(hwnd, "Không lưu được tùy chọn cập nhật", &error),
+            }
         }
         menu::ABOUT => show_about(hwnd),
         menu::EDITOR => {
@@ -622,6 +640,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, command: u32, w: WPARAM, l: LP
     match command {
         FIRST_MESSAGE => {
             signal_ready();
+            schedule_updates(hwnd, updates::automatic(&settings::load()));
             let open = OPEN_ON_START.take();
             if let Some(path) = open {
                 open_image(hwnd, &path);
@@ -643,6 +662,18 @@ unsafe extern "system" fn window_proc(hwnd: HWND, command: u32, w: WPARAM, l: LP
         }
         WM_DRAWITEM if l != 0 && unsafe { menu::draw(&*(l as *const DRAWITEMSTRUCT)) } => return 1,
         WM_TIMER if w == CAPTURE_TIMER => capture_tick(hwnd),
+        WM_TIMER if w == UPDATE_TIMER => {
+            if !updates::automatic(&settings::load()) {
+                schedule_updates(hwnd, false);
+            } else if !IN_MENU.get() && !capture::busy() && DELAY.with_borrow(Option::is_none) {
+                unsafe {
+                    SetTimer(hwnd, UPDATE_TIMER, UPDATE_INTERVAL, None);
+                }
+                updates::check(hwnd, true);
+            } else {
+                schedule_updates(hwnd, true);
+            }
+        }
         WM_TIMER if w == NOTIFICATION_TIMER => retry_icon(hwnd),
         WM_TIMER if w == MENU_FRAME_TIMER => menu_capture::expire(),
         WM_TIMER if w == POPUP_TIMER => menu_capture::popup_tick(),
@@ -691,6 +722,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, command: u32, w: WPARAM, l: LP
                 UnregisterHotKey(hwnd, PAGE_KEY);
                 KillTimer(hwnd, NOTIFICATION_TIMER);
                 KillTimer(hwnd, SEASON_TIMER);
+                KillTimer(hwnd, UPDATE_TIMER);
                 Shell_NotifyIconW(NIM_DELETE, &notification(hwnd));
                 PostQuitMessage(0);
             }
