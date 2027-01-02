@@ -2,11 +2,12 @@ name: Rust release
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
       validate_only:
-        description: Build and test the selected tag without publishing
+        description: Validate main or a stable tag without pushing or publishing
         type: boolean
         default: true
 
@@ -19,19 +20,32 @@ concurrency:
 
 jobs:
   release:
+    if: github.repository == 'btanh258/ScreenShotTool' && !github.event.deleted
     runs-on: windows-latest
+    timeout-minutes: 40
     permissions:
       contents: write
     env:
-      RELEASE_TAG: ${{ github.ref_name }}
-      RELEASE_DIR: dist/release/${{ github.ref_name }}
+      GH_REPO: ${{ github.repository }}
       RUST_EXE: rust/target/release/ScreenShotTool.exe
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Exercise release rules with a local Git remote
+        run: python -m unittest discover -s tests -p test_release.py -v
+      - name: Select stable version and prepare local release tree
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VALIDATE_ONLY: ${{ inputs.validate_only }}
+        run: python scripts/plan_release.py
       - name: Verify the tag and crate version
-        if: ${{ github.ref_type == 'tag' }}
+        if: steps.plan.outputs.tag != ''
         run: |
           if ($env:RELEASE_TAG -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
             throw "Expected a stable version tag, received $env:RELEASE_TAG."
@@ -42,27 +56,32 @@ jobs:
           if ("v$($crate.version)" -cne $env:RELEASE_TAG) {
             throw "The crate version $($crate.version) does not match $env:RELEASE_TAG."
           }
-      - name: Require a tag
-        if: ${{ github.ref_type != 'tag' }}
-        run: throw 'Select the stable tag to validate or publish.'
       - name: Test Rust
+        if: steps.plan.outputs.tag != ''
         run: cargo +stable test --locked --manifest-path rust/Cargo.toml
       - name: Build Rust
+        if: steps.plan.outputs.tag != ''
         run: cargo +stable build --release --locked --manifest-path rust/Cargo.toml
       - name: Package release assets
+        if: steps.plan.outputs.tag != ''
         run: .\scripts\PackageRelease.ps1 -Tag $env:RELEASE_TAG -RustExe $env:RUST_EXE -OutputDirectory $env:RELEASE_DIR
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
       - name: Install the Windows smoke test dependency
+        if: steps.plan.outputs.tag != ''
         run: python -m pip install "pywin32>=306,<313"
       - name: Check the packaged Rust updater and rollback
+        if: steps.plan.outputs.tag != ''
         run: python tests/verify_rust_update.py "$env:RELEASE_DIR/ScreenShotTool.exe" --skip-no-tray
       - name: Check the legacy Python updater handoff
+        if: steps.plan.outputs.tag != ''
         run: python tests/verify_python_migration.py "$env:RELEASE_DIR/ScreenShotTool.exe" --skip-no-tray
-      - name: Verify the draft assets and publish the release
-        if: ${{ github.event_name == 'push' || inputs.validate_only == false }}
+      - name: Check freshness and push only the tested tag
+        id: publish
+        if: steps.plan.outputs.tag != '' && (github.event_name == 'push' || inputs.validate_only == false)
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+        run: python scripts/plan_release.py --publish-tag
+      - name: Verify the draft assets and publish the release
+        if: steps.publish.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: .\scripts\PublishRelease.ps1 -Tag $env:RELEASE_TAG -OutputDirectory $env:RELEASE_DIR

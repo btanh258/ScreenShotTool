@@ -44,7 +44,13 @@ const STAGE_FILES: [&str; 6] = [
 ];
 static CHECKING: AtomicBool = AtomicBool::new(false);
 
-pub fn check(window: HWND) {
+pub(crate) const AUTO_KEY: &str = "auto_check_updates";
+
+pub(crate) fn automatic(config: &Value) -> bool {
+    config[AUTO_KEY].as_bool() == Some(true)
+}
+
+pub fn check(window: HWND, background: bool) {
     if CHECKING.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -53,13 +59,15 @@ pub fn check(window: HWND) {
         .name("screenshot-update".into())
         .spawn(move || {
             let _reset = CheckGuard;
-            if let Err(error) = check_release(window as HWND) {
+            if let Err(error) = check_release(window as HWND, background) {
                 crate::tray::message(null_mut(), "Không cập nhật được ScreenShotTool", &error);
             }
         });
     if let Err(error) = result {
         CHECKING.store(false, Ordering::Release);
-        crate::tray::message(window as HWND, TITLE, &error.to_string());
+        if !background {
+            crate::tray::message(window as HWND, TITLE, &error.to_string());
+        }
     }
 }
 
@@ -71,9 +79,25 @@ impl Drop for CheckGuard {
     }
 }
 
-fn check_release(window: HWND) -> Result<(), String> {
+fn latest() -> Result<Option<Release>, String> {
     let data = http::get(API_HOST, API_PATH, 4 * 1024 * 1024, false)?;
-    let Some(release) = release::select(&data)? else {
+    release::select(&data)
+}
+
+fn check_release(window: HWND, background: bool) -> Result<(), String> {
+    // Suppress network/no-update noise, never errors after the user accepts.
+    let result = latest();
+    if background
+        && (result.is_err()
+            || unsafe { IsWindow(window) } == 0
+            || !automatic(&crate::settings::load()))
+    {
+        return Ok(());
+    }
+    let Some(release) = result? else {
+        if background {
+            return Ok(());
+        }
         crate::tray::message(
             null_mut(),
             TITLE,
@@ -82,6 +106,9 @@ fn check_release(window: HWND) -> Result<(), String> {
         return Ok(());
     };
     if !release.version.newer_than_installed() {
+        if background {
+            return Ok(());
+        }
         crate::tray::message(
             null_mut(),
             TITLE,
@@ -93,7 +120,7 @@ fn check_release(window: HWND) -> Result<(), String> {
         return Ok(());
     }
     let prompt = format!(
-        "Cập nhật từ {} lên {} và khởi động lại ScreenShotTool?",
+        "Cập nhật từ {} lên {} và khởi động lại ScreenShotTool?\n\nHãy lưu các chỉnh sửa trước khi cập nhật. Chọn Không để cập nhật sau.",
         env!("CARGO_PKG_VERSION"),
         release.version,
     );
@@ -563,6 +590,18 @@ fn text(error: impl std::fmt::Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_checks_require_explicit_opt_in() {
+        for config in [
+            json!({}),
+            json!({"auto_check_updates":false}),
+            json!({"auto_check_updates":"true"}),
+        ] {
+            assert!(!automatic(&config));
+        }
+        assert!(automatic(&json!({"auto_check_updates":true})));
+    }
 
     #[test]
     fn validates_only_reserved_stage_names_and_plain_installed_paths() {
