@@ -20,6 +20,7 @@ const CANCEL_HOTKEY: i32 = 1;
 const ESCAPE: usize = VK_ESCAPE as usize;
 const ENTER: usize = VK_RETURN as usize;
 const SPACE: usize = VK_SPACE as usize;
+const PAGE: usize = b'S' as usize;
 const ACCENT: u32 = color(0xffb15b);
 const DIM_COLOR: u32 = color(0x211815);
 const MINIMUM_SELECTION: i32 = 10;
@@ -37,6 +38,8 @@ struct Monitor {
 }
 
 struct Overlay {
+    mode: super::Mode,
+    pins: Option<super::results::HiddenPins>,
     desktop: Bounds,
     frozen: Surface,
     monitors: Vec<Monitor>,
@@ -159,7 +162,7 @@ impl PopupImage {
     }
 }
 
-fn desktop_bounds() -> Bounds {
+pub(super) fn desktop_bounds() -> Bounds {
     unsafe {
         Bounds::xywh(
             GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -186,10 +189,15 @@ impl Frame {
     }
 }
 
-pub(crate) fn start(frame: Option<Frame>) -> Result<(), String> {
+pub(super) fn active() -> bool {
+    !ACTIVE.get().is_null()
+}
+
+pub(super) fn start(frame: Option<Frame>, mode: super::Mode) -> Result<(), String> {
     if !ACTIVE.get().is_null() {
         return Ok(());
     }
+    let pins = matches!(mode, super::Mode::Scroll { .. }).then(super::results::HiddenPins::hide);
     let Frame {
         desktop,
         frozen,
@@ -225,6 +233,8 @@ pub(crate) fn start(frame: Option<Frame>) -> Result<(), String> {
             }),
     );
     let mut overlay = Overlay {
+        mode,
+        pins,
         desktop,
         windows,
         monitors,
@@ -342,7 +352,7 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_MOUSEWHEEL => {
-            if overlay.press.is_none() {
+            if overlay.mode == super::Mode::Select && overlay.press.is_none() {
                 overlay.track_screen(mouse_point(lparam));
                 overlay.scroll((wparam >> 16) as i16 as i32);
                 overlay.refresh(window);
@@ -397,6 +407,24 @@ unsafe extern "system" fn window_proc(
         WM_CAPTURECHANGED => {
             if overlay.press.take().is_some() {
                 overlay.refresh(window);
+            }
+            0
+        }
+        WM_KEYDOWN if wparam == PAGE && lparam & (1 << 30) == 0 => {
+            if overlay.press.is_none() {
+                let next = match overlay.mode {
+                    super::Mode::Select => super::Mode::Scroll { auto: true },
+                    _ => super::Mode::Select,
+                };
+                // Freeze again after pins change visibility: the selection
+                // preview and hit targets must match what will be captured.
+                unsafe {
+                    DestroyWindow(window);
+                    windows_sys::Win32::Graphics::Dwm::DwmFlush();
+                }
+                if let Err(message) = super::start(None, next) {
+                    super::show_error("Không chuyển được chế độ chụp", &message);
+                }
             }
             0
         }
@@ -673,16 +701,30 @@ fn handle_key(window: HWND, overlay: &mut Overlay, key: usize) {
 }
 
 fn finish(window: HWND, selection: Bounds) {
-    let Some(overlay) = (unsafe { state::<Overlay>(window).as_ref() }) else {
+    let Some(overlay) = (unsafe { state::<Overlay>(window).as_mut() }) else {
         return;
     };
     let selection = selection.intersect(overlay.frozen.bounds());
-    let result = (selection.width() >= MINIMUM_SELECTION
-        && selection.height() >= MINIMUM_SELECTION)
-        .then(|| overlay.frozen.crop(selection));
+    let mode = overlay.mode;
+    let pins = overlay.pins.take();
+    let bounds = selection.offset(overlay.desktop.left, overlay.desktop.top);
+    let valid = selection.width() >= MINIMUM_SELECTION && selection.height() >= MINIMUM_SELECTION;
+    let result = (valid && mode == super::Mode::Select).then(|| overlay.frozen.crop(selection));
     unsafe { DestroyWindow(window) };
+    if !valid {
+        return;
+    }
+    let name = super::capture_name(bounds);
     if let Some(result) = result {
-        super::publish(result);
+        super::LAST_REGION.set(Some(bounds));
+        super::publish(result, name);
+    } else if let super::Mode::Scroll { auto } = mode {
+        unsafe {
+            windows_sys::Win32::Graphics::Dwm::DwmFlush();
+        }
+        if let Err(error) = super::scroll::start(bounds, auto, name, pins.unwrap_or_default()) {
+            super::show_error("Không thể chụp cuộn", &error);
+        }
     }
 }
 
@@ -983,7 +1025,11 @@ impl Overlay {
         label(
             dc,
             Bounds::xywh(x + d(14), y + d(8), width - d(28), d(24)),
-            "Bấm để chụp · Kéo để chọn vùng",
+            match self.mode {
+                super::Mode::Scroll { auto: true } => "Toàn trang · Kéo chọn vùng nội dung cuộn",
+                super::Mode::Scroll { auto: false } => "Cuộn tay · Kéo chọn phần nội dung cần chụp",
+                _ => "Bấm để chụp · Kéo để chọn vùng",
+            },
             d(15),
             true,
             self.theme.text,
@@ -992,7 +1038,15 @@ impl Overlay {
         label(
             dc,
             Bounds::xywh(x + d(14), y + d(34), width - d(28), d(21)),
-            "Cuộn đổi vùng   ·   Space cửa sổ   ·   Enter toàn màn hình   ·   Esc hủy",
+            match self.mode {
+                super::Mode::Scroll { auto: true } => {
+                    "Tự về đầu rồi chụp đến cuối · S chụp thường · Esc hủy"
+                }
+                super::Mode::Scroll { auto: false } => {
+                    "Tránh thanh công cụ · Sau khi chọn: Enter hoàn tất · Esc hủy"
+                }
+                _ => "S chụp toàn trang · Space cửa sổ · Enter toàn màn hình · Esc hủy",
+            },
             d(12),
             false,
             self.theme.muted,
@@ -1249,6 +1303,8 @@ mod tests {
             Rgba([x as u8, y as u8, (x + y) as u8, 255])
         });
         Overlay {
+            mode: crate::capture::Mode::Select,
+            pins: None,
             desktop,
             frozen: Surface::from_image(&pixels).unwrap(),
             monitors,

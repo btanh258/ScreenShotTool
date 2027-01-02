@@ -14,9 +14,17 @@ use windows_sys::core::w;
 
 pub fn choose_save(owner: HWND, name: Option<&Path>) -> Result<Option<PathBuf>, String> {
     let mut file = vec![0u16; 32768];
-    let stem = name
+    let fallback;
+    let stem = match name
+        .map(|path| crate::settings::history_suggestion(path).unwrap_or(path))
         .and_then(Path::file_stem)
-        .unwrap_or_else(|| std::ffi::OsStr::new("ScreenShotTool"));
+    {
+        Some(stem) => stem,
+        None => {
+            fallback = crate::capture::suggested_name("ScreenShotTool");
+            Path::new(&fallback).file_stem().unwrap()
+        }
+    };
     for (slot, code) in file.iter_mut().take(255).zip(stem.encode_wide()) {
         *slot = code;
     }

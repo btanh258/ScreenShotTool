@@ -1,3 +1,4 @@
+mod beautify;
 mod canvas;
 mod chrome;
 mod color_dialog;
@@ -7,6 +8,8 @@ mod document;
 mod files;
 mod graphics;
 mod screen_picker;
+mod style;
+mod style_dialog;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -80,16 +83,12 @@ pub(crate) fn show_from_tray() -> Result<(), String> {
     Ok(())
 }
 
-pub fn open(image: RgbaImage) -> Result<(), String> {
-    open_named(image, None)
-}
-
 pub fn open_named(image: RgbaImage, name: Option<PathBuf>) -> Result<(), String> {
     open_document(Source::Image(image, name))
 }
 
-pub(crate) fn rescue_capture(image: RgbaImage) -> Result<(), String> {
-    open_document(Source::Recovery(image))
+pub(crate) fn rescue_capture(image: RgbaImage, suggested: PathBuf) -> Result<(), String> {
+    open_document(Source::Recovery(image, suggested))
 }
 
 // The tray can exit before individual editors receive WM_DESTROY.
@@ -105,7 +104,7 @@ pub(crate) fn flush_preferences() {
 enum Source {
     Image(RgbaImage, Option<PathBuf>),
     Blank,
-    Recovery(RgbaImage),
+    Recovery(RgbaImage, PathBuf),
 }
 
 fn blank_color(theme: Theme) -> u32 {
@@ -127,7 +126,7 @@ fn open_document(source: Source) -> Result<(), String> {
     if !graphics::initialize() || !register() {
         return Err("Không thể khởi tạo trình chỉnh sửa ảnh.".into());
     }
-    let recovery = matches!(source, Source::Recovery(_));
+    let recovery = matches!(source, Source::Recovery(..));
     let state = State::new(source)?;
     let title = wide(&state.window_title());
     let mut state = Some(state);
@@ -388,7 +387,7 @@ impl State {
         let (image, filename, exported) = match source {
             Source::Image(image, name) => (image, name, true),
             Source::Blank => (blank_canvas(theme), None, true),
-            Source::Recovery(image) => (image, None, false),
+            Source::Recovery(image, suggested) => (image, Some(suggested), false),
         };
         if image.width() == 0 || image.height() == 0 {
             return Err("Ảnh trống.".into());
@@ -547,14 +546,19 @@ impl State {
         let mut view = chrome.layout.stage.inflate(-16.0 * chrome.scale);
         view.width = view.width.max(1.0);
         view.height = view.height.max(1.0);
-        let area = self.doc.area();
+        let snapshot = self.doc.current();
+        let area = snapshot.output_area();
+        let content = snapshot.content();
+        let scale = snapshot.scale();
         if self.fit {
-            self.zoom = (view.width / area.width)
-                .min(view.height / area.height)
-                .clamp(0.02, 1.0);
+            self.zoom = scale
+                * (view.width / area.width)
+                    .min(view.height / area.height)
+                    .clamp(0.001, 1.0);
         }
-        let width = (area.width * self.zoom).round();
-        let height = (area.height * self.zoom).round();
+        let output_zoom = self.zoom / scale;
+        let width = (area.width * output_zoom).round();
+        let height = (area.height * output_zoom).round();
         let strip = 15.0 * chrome.scale;
         let h = width > view.width || (height > view.height && width > view.width - strip);
         let v = height > view.height || (h && height > view.height - strip);
@@ -568,8 +572,10 @@ impl State {
         self.scroll.X = self.scroll.X.clamp(0.0, (width - view.width).max(0.0));
         self.scroll.Y = self.scroll.Y.clamp(0.0, (height - view.height).max(0.0));
         self.origin = point(
-            (view.x + (view.width - width).max(0.0) / 2.0 - self.scroll.X).round(),
-            (view.y + (view.height - height).max(0.0) / 2.0 - self.scroll.Y).round(),
+            (view.x + (view.width - width).max(0.0) / 2.0 - self.scroll.X).round()
+                + content.x * output_zoom,
+            (view.y + (view.height - height).max(0.0) / 2.0 - self.scroll.Y).round()
+                + content.y * output_zoom,
         );
         let show_scroll = !chrome.layout.drawer;
         chrome::place(
@@ -626,7 +632,7 @@ impl State {
     fn set_zoom(&mut self, zoom: f32, anchor: Point) {
         let previous = self.to_image(anchor);
         self.fit = false;
-        self.zoom = zoom.clamp(0.02, 16.0);
+        self.zoom = zoom.clamp(0.001, 16.0);
         self.layout_canvas();
         let mapped = self.to_image(anchor);
         self.scroll.X += (previous.X - mapped.X) * self.zoom;
@@ -790,7 +796,7 @@ impl State {
 
     fn cursor_preview(&self, p: Point) -> Option<(Area, bool)> {
         let s = self.scale();
-        if self.tool.draws() {
+        if self.tool.draws() || self.tool == Tool::Number {
             let width = stroke_width(self.tool, self.width);
             let p = self.image_to_screen(Area::new(p.X, p.Y, 0.0, 0.0));
             let radius = (width * self.zoom / 2.0).max(s);
@@ -1192,6 +1198,12 @@ impl State {
                 self.begin_text(p, None);
                 return;
             }
+            if self.tool == Tool::Number {
+                self.doc.add_number(p, self.color, self.width);
+                self.refresh_controls();
+                self.invalidate();
+                return;
+            }
             self.crop = None;
             if self.tool.region() {
                 DragMode::Region
@@ -1573,6 +1585,10 @@ impl State {
                 };
                 PostMessageW(self.hwnd, WM_SYSCOMMAND, cmd as usize, 0);
             },
+            Action::Beautify => {
+                self.finish_text(true);
+                return Effect::Beautify;
+            }
             Action::Shortcuts => return Effect::Shortcuts,
             Action::Undo | Action::Redo => self.undo(action == Action::Redo),
             Action::Stroke => {}
@@ -1613,6 +1629,18 @@ impl State {
         }
         self.refresh_controls();
         Effect::None
+    }
+
+    fn style_document(&mut self, preset: Option<style::Style>) -> Result<(), String> {
+        if self.doc.current().style() == preset.as_ref() {
+            return Ok(());
+        }
+        self.doc.set_style(preset)?;
+        self.clear_selection();
+        self.fit();
+        self.refresh_controls();
+        self.invalidate();
+        Ok(())
     }
 
     fn can_paste(&self) -> bool {
@@ -1677,6 +1705,7 @@ impl State {
                 b'C' => self.command(Action::Copy),
                 b'S' => self.command(Action::Save),
                 b'O' => self.command(Action::Open),
+                b'B' => self.command(Action::Beautify),
                 b'0' => self.command(Action::Fit),
                 b'A' => {
                     self.selected = (0..self.doc.current().items.len()).collect();
@@ -1686,6 +1715,9 @@ impl State {
                 _ => return None,
             };
             return Some(effect);
+        }
+        if mode == 0 && key == u32::from(b'N') {
+            return Some(self.command(Action::Tool(Tool::Number)));
         }
         if mode == 0 && (u32::from(b'0')..=u32::from(b'9')).contains(&key) {
             let index = (key as usize - usize::from(b'0') + 9) % 10;
@@ -1868,7 +1900,7 @@ impl State {
             theme.line,
         );
         let zoom = format!("{}%", (self.zoom * 100.0).round() as i32);
-        let area = self.doc.area();
+        let area = self.doc.current().output_area();
         let mut metrics = format!(
             "{} × {} px  ·  {zoom}",
             area.width as u32, area.height as u32
@@ -1909,7 +1941,16 @@ impl State {
 
     fn draw_canvas(&self, dc: HDC, update: HRGN) {
         let area = self.doc.area();
-        let screen_area = self.image_to_screen(area);
+        let snapshot = self.doc.current();
+        let content = snapshot.content();
+        let output = snapshot.output_area();
+        let output_zoom = self.zoom / snapshot.scale();
+        let screen_area = Area::new(
+            self.origin.X - content.x * output_zoom,
+            self.origin.Y - content.y * output_zoom,
+            output.width * output_zoom,
+            output.height * output_zoom,
+        );
         let clipped = screen_area.intersect(self.view);
         let border = screen_area.inflate(1.0).intersect(self.view.inflate(1.0));
         if !chrome::visible(dc, border) {
@@ -1933,18 +1974,17 @@ impl State {
         }
         let dirty = chrome::rect_area(bounds);
         let theme = self.theme;
-        let snapshot = self.doc.current();
         self.canvas_base.borrow_mut().draw(
             dc,
             update,
             dirty,
-            &snapshot.base,
-            BaseLayout::new(screen_area, clipped, self.zoom, theme, self.scale()),
+            snapshot.display_base(),
+            BaseLayout::new(screen_area, clipped, output_zoom, theme, self.scale()),
         );
         let Some(g) = Graphics::from_dc(dc) else {
             return;
         };
-        g.clip(clipped);
+        g.clip(self.image_to_screen(area).intersect(clipped));
         g.clip_region(update);
         let dirty_image = Area::between(
             self.to_image(dirty.top_left()),
@@ -2074,6 +2114,7 @@ enum Effect {
     About,
     Appearance,
     Context(POINT, [bool; 3]),
+    Beautify,
     Shortcuts,
     Save,
     Copy(Result<RgbaImage, String>),
@@ -2170,6 +2211,25 @@ fn run_effect(hwnd: HWND, cell: &RefCell<State>, effect: Effect) {
             }
         }
         Effect::Appearance => crate::tray::appearance(hwnd),
+        Effect::Beautify => {
+            // Release the editor borrow before running a nested Windows message loop.
+            let (image, current) = {
+                let state = cell.borrow();
+                let snapshot = state.doc.current();
+                (graphics::render_source(snapshot), snapshot.style().cloned())
+            };
+            let choice = image.and_then(|image| style_dialog::show(hwnd, image, current));
+            if unsafe { IsWindow(hwnd) } == 0 {
+                return;
+            }
+            let result = choice.and_then(|preset| match preset {
+                Some(style) => cell.borrow_mut().style_document(style),
+                None => Ok(()),
+            });
+            if let Err(error) = result {
+                crate::tray::message(hwnd, "Không thể làm đẹp ảnh", &error);
+            }
+        }
         Effect::Shortcuts => crate::tray::edit_shortcuts(hwnd),
         Effect::Save => {
             save_document(hwnd, cell);
@@ -2808,7 +2868,66 @@ mod tests {
         assert!(!paste(
             &mut State::new(Source::Image(canvas(), None)).unwrap()
         ));
-        assert!(!paste(&mut State::new(Source::Recovery(canvas())).unwrap()));
+        assert!(!paste(
+            &mut State::new(Source::Recovery(canvas(), "recovery.png".into())).unwrap()
+        ));
+    }
+
+    #[test]
+    fn editor_markers_and_styles_share_undo_without_changing_the_capture_name() {
+        assert!(graphics::initialize() && register());
+        let name = PathBuf::from("Screenshot_Test_2027-01-02_110347.png");
+        let image = RgbaImage::from_pixel(300, 200, image::Rgba([40, 90, 180, 255]));
+        let mut state = Some(State::new(Source::Image(image, Some(name.clone()))).unwrap());
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                CLASS,
+                w!("Marker test"),
+                WS_POPUP,
+                0,
+                0,
+                1180,
+                740,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                (&mut state as *mut Option<State>).cast(),
+            );
+            assert!(!hwnd.is_null());
+            let cell = &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<State>);
+            {
+                let mut s = cell.borrow_mut();
+                s.keys.fill_with(|| None);
+                assert!(!s.doc.needs_export());
+                assert!(matches!(s.key(b'N' as u32, 0), Some(Effect::None)));
+                assert_eq!(s.tool, Tool::Number);
+                let center = s.image_to_screen(Area::new(150., 100., 0., 0.));
+                s.mouse_down(point(center.x, center.y), false);
+                assert_eq!(&*s.doc.current().items[0].text, "1");
+                assert!(matches!(
+                    s.key(b'B' as u32, MOD_CONTROL),
+                    Some(Effect::Beautify)
+                ));
+                for (_, preset) in style::presets().into_iter().take(style::BUILTIN_COUNT) {
+                    s.style_document(Some(preset.clone())).unwrap();
+                    let size = s.doc.current().output_area();
+                    assert!(size.width > 300. && s.doc.current().items.len() == 1);
+                    s.style_document(Some(preset)).unwrap();
+                    assert_eq!(size, s.doc.current().output_area());
+                    let screen = s.image_to_screen(Area::new(150., 100., 0., 0.));
+                    let mapped = s.to_image(screen.top_left());
+                    assert!((mapped.X - 150.).abs() < 0.01 && (mapped.Y - 100.).abs() < 0.01);
+                    s.undo(false);
+                    assert_eq!(s.doc.current().output_area().width, 300.);
+                    assert_eq!(s.doc.current().items.len(), 1);
+                }
+                s.undo(true);
+                assert!(s.doc.current().output_area().width > 300. && s.doc.needs_export());
+                assert_eq!(s.filename.as_ref(), Some(&name));
+            }
+            DestroyWindow(hwnd);
+        }
     }
 
     #[test]
@@ -2880,7 +2999,13 @@ mod tests {
     #[test]
     fn copy_button_tracks_result_and_resets_without_touching_the_clipboard() {
         assert!(graphics::initialize() && register());
-        let mut state = Some(State::new(Source::Recovery(RgbaImage::new(24, 24))).unwrap());
+        let mut state = Some(
+            State::new(Source::Recovery(
+                RgbaImage::new(24, 24),
+                "recovery.png".into(),
+            ))
+            .unwrap(),
+        );
         unsafe {
             // Use the real editor procedure with a hidden window and simulated clipboard results.
             let hwnd = CreateWindowExW(

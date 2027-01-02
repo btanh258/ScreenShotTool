@@ -67,6 +67,12 @@ impl Raster {
     pub fn bgra(&self) -> &RgbaImage {
         &self.bgra
     }
+
+    pub(super) fn rgba(&self) -> RgbaImage {
+        let mut image = self.bgra.clone();
+        swap_red_blue(&mut image);
+        image
+    }
 }
 
 fn swap_red_blue(image: &mut RgbaImage) {
@@ -258,6 +264,40 @@ impl Graphics {
             return;
         }
         self.stroke(annotation.tool, points, annotation.color, annotation.width);
+        if annotation.tool == Tool::Number {
+            self.marker_label(annotation);
+        }
+    }
+
+    fn marker_label(&self, item: &Annotation) {
+        let area = item.bounds();
+        let ink = 0xff00_0000 | contrasting_ink(item.color);
+        let size = area.width * (0.55_f32).min(1.3 / item.text.len() as f32);
+        let (Some(text), Some(brush)) = (
+            Text::with_style(&item.text, size, FontStyleBold),
+            Brush::new(ink),
+        ) else {
+            return;
+        };
+        let layout = RectF {
+            X: area.x,
+            Y: area.y,
+            Width: area.width,
+            Height: area.height,
+        };
+        unsafe {
+            GdipSetStringFormatAlign(text.format, StringAlignmentCenter);
+            GdipSetStringFormatLineAlign(text.format, StringAlignmentCenter);
+            GdipDrawString(
+                self.0,
+                text.data.as_ptr(),
+                text.data.len() as i32,
+                text.font,
+                &layout,
+                text.format,
+                brush.0.cast(),
+            );
+        }
     }
 
     pub fn stroke(&self, tool: Tool, points: &[Point], rgb: u32, width: i32) {
@@ -409,6 +449,10 @@ struct Text {
 
 impl Text {
     fn new(value: &str, width: i32) -> Option<Self> {
+        Self::with_style(value, (width * 4) as f32, FontStyleRegular)
+    }
+
+    fn with_style(value: &str, size: f32, style: i32) -> Option<Self> {
         unsafe {
             let mut result = Self {
                 data: value.encode_utf16().collect(),
@@ -419,13 +463,7 @@ impl Text {
             if GdipCreateFontFamilyFromName(w!("Segoe UI"), null_mut(), &mut family) != Ok {
                 return None;
             }
-            let status = GdipCreateFont(
-                family,
-                (width * 4) as f32,
-                FontStyleRegular,
-                UnitPixel,
-                &mut result.font,
-            );
+            let status = GdipCreateFont(family, size, style, UnitPixel, &mut result.font);
             GdipDeleteFontFamily(family);
             if status != Ok || GdipStringFormatGetGenericTypographic(&mut result.format) != Ok {
                 return None;
@@ -476,6 +514,27 @@ pub fn text_size(value: &str, width: i32) -> (f32, f32) {
 }
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage, String> {
+    if let Some(presentation) = &snapshot.presentation {
+        let mut image = presentation.raster.bgra().clone();
+        if !snapshot.items.is_empty() {
+            let error = || "Không thể kết xuất chú thích.".to_string();
+            let output =
+                unsafe { Bitmap::from_bgra(&mut image, PIXEL_FORMAT_ARGB) }.ok_or_else(error)?;
+            let g = Graphics::from_bitmap(&output).ok_or_else(error)?;
+            g.clip(presentation.content);
+            let scale = snapshot.scale();
+            g.translate_scale(presentation.content.top_left(), scale);
+            for item in &snapshot.items {
+                g.annotation(item, scale);
+            }
+        }
+        swap_red_blue(&mut image);
+        return Result::Ok(image);
+    }
+    render_source(snapshot)
+}
+
+pub(super) fn render_source(snapshot: &Snapshot) -> Result<RgbaImage, String> {
     let (width, height) = snapshot.base.bgra().dimensions();
     render_region(snapshot, Area::new(0.0, 0.0, width as f32, height as f32))
 }

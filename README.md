@@ -21,11 +21,26 @@ Chụp màn hình, chú thích và ghim ảnh trên **Windows 10/11 x64**. Ứng
 | --- | --- |
 | Mở rộng khung từ một nút ra cả bảng hoặc cửa sổ | Cuộn xuống |
 | Thu hẹp khung chọn | Cuộn lên |
+| Chuyển từ chụp thường sang tự chụp toàn trang hoặc ngược lại | **S** |
 | Chụp cửa sổ hoặc menu dưới con trỏ | **Space** |
 | Chụp toàn bộ màn hình | **Enter** |
 | Hủy chụp | **Esc** |
 
 Để chụp menu đang mở, chọn **Chụp sau** trong menu khay rồi chọn 3, 5 hoặc 10 giây. Để thay **Alt+X**, vào **Giới thiệu → Gán phím tắt**.
+
+**Alt+Shift+X** hoặc **Chụp lại vùng gần nhất** trong menu khay chụp nội dung mới ở đúng tọa độ cũ, không mở lại khung chọn. Sau khi chụp cuộn, thao tác này chỉ chụp phần đang nhìn thấy. Ứng dụng chỉ nhớ tọa độ trong phiên và quên vùng khi cấu hình màn hình thay đổi. Nếu phím tắt bị trùng, hãy dùng menu khay.
+
+## Chụp cuộn trang
+
+Nhấn **Alt+Shift+S** hoặc chọn **Chụp cuộn trang → Tự chụp toàn trang** trong menu khay. Nếu đã mở màn hình chọn vùng bằng **Alt+X**, nhấn **S** trước khi kéo. Con lăn ở chế độ chụp thường chỉ đổi kích thước vùng gợi ý, không cuộn nội dung bên dưới.
+
+Kéo chọn phần nội dung đang hiển thị của trang web hoặc ứng dụng (ít nhất 64 × 96 px). Đặt tâm vùng trong phần cần cuộn, tránh thanh địa chỉ, thanh bên, video và quảng cáo động. Vùng chọn quyết định chiều rộng và phần nhìn thấy mỗi lần chụp, không giới hạn chiều dài trang.
+
+Ảnh ghim của ScreenShotTool tạm ẩn khi chọn vùng chụp cuộn và tự hiện lại khi hoàn tất hoặc hủy. Nếu có thông báo nhỏ che một phần trang, ứng dụng đối chiếu các dải ảnh còn nhìn thấy. Thông báo bên ngoài vẫn có thể lọt vào ảnh. Hãy đóng hộp thoại lớn hoặc cửa sổ chiếm tiêu điểm trước khi chụp.
+
+- **Tự chụp toàn trang:** kể cả khi đang ở giữa trang, ứng dụng sẽ cuộn lên tìm đầu trang, sau đó cuộn xuống và ghép ảnh cho đến khi nội dung ngừng thay đổi. Không di chuyển hoặc che cửa sổ khi đang chụp. Nhấn **Enter** để kết thúc sớm hoặc **Esc** để hủy. Sau khi chụp, trang ở vị trí cuối cùng, không tự trở lại chỗ cũ.
+- **Cuộn tay từ vị trí hiện tại:** chọn mục này trong menu **Chụp cuộn trang** nếu ứng dụng không nhận lệnh tự cuộn. Đưa chuột vào vùng đã chọn, cuộn xuống từng đoạn để hai khung liên tiếp còn phần trùng. Nhấn **Enter** để hoàn tất hoặc **Esc** để hủy. Phiên dừng sau 90 giây không có nội dung mới.
+- Khi không ghép được, cửa sổ thay đổi hoặc ảnh vượt giới hạn 24 triệu điểm ảnh, bạn có thể giữ phần đã ghép. Ứng dụng chỉ lấy mẫu trong phiên cuộn, không giữ toàn bộ chuỗi khung hình.
 
 ## Chỉnh sửa và lưu ảnh
 
@@ -33,8 +48,17 @@ Bấm vào bức tranh ở đầu menu khay để **Mở trình chỉnh sửa**.
 
 - **Ctrl+V** dán ảnh hoặc tệp ảnh đã sao chép vào trang trống chưa chỉnh sửa. Ảnh giữ kích thước gốc. **Ctrl+O** mở ảnh từ máy.
 - Dùng bút, dạ quang, mũi tên, hình chữ nhật, hình oval và văn bản để chú thích. Bạn cũng có thể cắt, làm mờ, lật hoặc xoay ảnh.
+- **N → Đánh số**: bấm lần lượt để đặt các số 1, 2, 3… Chọn màu và độ dày để thay đổi kiểu số, dùng công cụ chọn để di chuyển.
+- **Ctrl+B → Làm đẹp ảnh**: xem trước rồi chọn **Áp dụng**. Mở lại để thay hiệu ứng, không lồng thêm khung. **Bỏ hiệu ứng** khôi phục phần nội dung và giữ chú thích. **Hủy** không thay đổi ảnh. Có thể hoàn tác và làm lại trong trình chỉnh sửa.
+  - Chọn trong 13 mẫu có sẵn: Đại dương, Hoàng hôn, Sáng, bốn mẫu thiết bị và sáu mẫu có tranh nền của ứng dụng: Tết Việt, Hoa ban Tây Bắc, Biển mùa hè, Thu lá vàng, Trung thu, Giáng sinh.
+  - Trong mục **Nền**, chọn bản **Sáng** hoặc **Tối** của mỗi mùa để đổi tranh mà vẫn giữ khung, tỷ lệ và watermark. Tăng **Đệm** để thấy rõ tranh ở mép dưới. **Lưu mẫu** ghi nhớ cả mùa và phiên bản sáng/tối, không cần tệp ảnh bên ngoài.
+  - Chỉnh khoảng đệm (0–512 px), bo góc (0–256 px), bóng (0–100%), nền chuyển màu, màu đơn hoặc ảnh trên máy. Chọn không khung hoặc khung mô phỏng Windows 11, macOS, iPhone, Android. Nhập watermark văn bản tối đa 80 ký tự hoặc để trống để tắt.
+  - Khi có khung, cạnh trên ảnh nối thẳng với thanh tiêu đề hoặc thanh trạng thái. Khung điện thoại hiển thị sóng di động, 5G, Wi-Fi và pin mô phỏng nếu đủ chỗ. Để bo cả bốn góc ảnh, chọn không khung.
+  - Chọn tỷ lệ tự động, **16:9**, **4:3**, **1:1** hoặc **9:16**. Ảnh nằm trọn trong nền, không kéo méo hay cắt theo tỷ lệ. Ảnh rất dài có thể được thu nhỏ để giữ đúng tỷ lệ trong giới hạn bộ nhớ. Tỷ lệ áp dụng cho cả lưu, sao chép và ghim.
+  - Nhập tên rồi bấm **Lưu mẫu** để dùng lại sau khi mở ứng dụng. Chọn mẫu cá nhân, sửa và lưu cùng tên để cập nhật có xác nhận. Mẫu lưu thông số, chữ ký và đường dẫn hình nền, không sao chép tệp nền. Nếu di chuyển tệp, hãy chọn lại ảnh. Tệp ảnh đã xuất là ảnh phẳng, không chứa các lớp chỉnh sửa.
 - **Ctrl+C** sao chép ảnh. Nút **Sao chép** hiển thị kết quả trong hai giây. Nếu sao chép thất bại, bấm **Thử lại** ngay trên nút.
 - **Ctrl+S** lưu ảnh dưới dạng PNG, WebP, JPEG hoặc BMP.
+- Khi lưu ảnh chụp mới, tên gợi ý có dạng `Screenshot_chrome_2027-01-02_110347.png`. Tên lấy từ tiến trình tại tâm vùng chọn (không dùng tiêu đề cửa sổ), kèm giờ địa phương lúc chụp. Nếu không đọc được tên, dùng `Desktop`. Có thể đổi tên và định dạng trước khi lưu. Ảnh mở từ tệp thông thường giữ tên gốc.
 
 > **Lưu ý**
 >

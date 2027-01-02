@@ -37,6 +37,8 @@ pub(crate) enum Icon {
     Arrow,
     Text,
     Blur,
+    Number,
+    Beautify,
     FlipHorizontal,
     FlipVertical,
     RotateLeft,
@@ -415,6 +417,19 @@ fn paint(p: &Painter, icon: Icon) {
             p.line([(3.5, 5.7), (3.5, 3.3), (16.5, 3.3), (16.5, 5.7)]);
             p.line([(10., 3.3), (10., 16.7)]);
             p.line([(6.4, 16.7), (13.6, 16.7)]);
+        }
+        Icon::Number => {
+            p.ellipse([2., 2., 16., 16.]);
+            p.line([(7.5, 8.), (10.4, 6.), (10.4, 14.)]);
+            p.line([(8., 14.), (12.8, 14.)]);
+        }
+        Icon::Beautify => {
+            p.line([(2.5, 15.5), (11., 7.), (13., 9.), (4.5, 17.5), (2.5, 15.5)]);
+            p.line([(8.5, 9.5), (10.5, 11.5)]);
+            for (x, y, r) in [(15.5, 4.5, 2.5), (5., 5., 1.7), (15.5, 14.5, 1.7)] {
+                p.line([(x - r, y), (x + r, y)]);
+                p.line([(x, y - r), (x, y + r)]);
+            }
         }
         Icon::Blur => {
             p.path(

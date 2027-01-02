@@ -5,6 +5,7 @@ use std::sync::Arc;
 use image::{RgbaImage, imageops};
 
 use super::graphics::{Raster, text_size};
+use super::{beautify, style::Style};
 
 pub type Point = windows_sys::Win32::Graphics::GdiPlus::PointF;
 
@@ -134,6 +135,7 @@ pub enum Tool {
     Arrow,
     Text,
     Blur,
+    Number,
 }
 
 pub const TOOLS: [Tool; 10] = [
@@ -197,7 +199,11 @@ fn raster_error() -> String {
 }
 
 pub fn stroke_width(tool: Tool, width: i32) -> f32 {
-    width as f32 * if tool == Tool::Highlight { 4.0 } else { 1.0 }
+    match tool {
+        Tool::Highlight => width as f32 * 4.0,
+        Tool::Number => 20.0 + width as f32 * 3.0,
+        _ => width as f32,
+    }
 }
 
 pub fn arrow_head(first: Point, tip: Point, width: i32) -> [Point; 3] {
@@ -377,10 +383,63 @@ fn segment_hit(p: Point, a: Point, b: Point, radius: f32) -> bool {
     (p.X - a.X - t * x).hypot(p.Y - a.Y - t * y) <= radius
 }
 
+// Never feed a decorated raster back into styling. Keep editable pixels and
+// annotation coordinates in source space, even after changing aspect ratio.
+pub(super) struct Presentation {
+    pub style: Style,
+    pub raster: Rc<Raster>,
+    pub content: Area,
+}
+
+impl Presentation {
+    fn build(base: &Raster, style: Style) -> Result<Rc<Self>, String> {
+        let (w, h) = base.bgra().dimensions();
+        let (x, y, cw, ch) = beautify::content_rect(w, h, &style)?;
+        let output = beautify::apply(&base.rgba(), &style)?;
+        Ok(Rc::new(Self {
+            style,
+            raster: Rc::new(Raster::from_rgba(output).ok_or_else(raster_error)?),
+            content: Area::new(x as f32, y as f32, cw as f32, ch as f32),
+        }))
+    }
+}
+
 pub struct Snapshot {
     exported: bool,
+    pub(super) presentation: Option<Rc<Presentation>>,
     pub base: Rc<Raster>,
     pub items: Vec<Annotation>,
+}
+
+impl Snapshot {
+    pub(super) fn display_base(&self) -> &Rc<Raster> {
+        self.presentation.as_ref().map_or(&self.base, |p| &p.raster)
+    }
+
+    pub(super) fn content(&self) -> Area {
+        self.presentation
+            .as_ref()
+            .map_or_else(|| self.output_area(), |p| p.content)
+    }
+
+    pub(super) fn output_area(&self) -> Area {
+        let (w, h) = self.display_base().bgra().dimensions();
+        Area::new(0., 0., w as f32, h as f32)
+    }
+
+    pub(super) fn scale(&self) -> f32 {
+        let (w, h) = self.base.bgra().dimensions();
+        let content = self.content();
+        if w > h {
+            content.width / w as f32
+        } else {
+            content.height / h as f32
+        }
+    }
+
+    pub(super) fn style(&self) -> Option<&Style> {
+        self.presentation.as_ref().map(|p| &p.style)
+    }
 }
 
 pub struct Document {
@@ -394,6 +453,7 @@ impl Document {
         Ok(Self {
             history: VecDeque::from([Snapshot {
                 exported: true,
+                presentation: None,
                 base: Rc::new(base),
                 items: vec![],
             }]),
@@ -443,9 +503,59 @@ impl Document {
     pub fn commit(&mut self, items: Vec<Annotation>) {
         self.push(Snapshot {
             exported: false,
+            presentation: self.current().presentation.clone(),
             base: self.current().base.clone(),
             items,
         });
+    }
+
+    fn last_number(&self) -> usize {
+        self.current()
+            .items
+            .iter()
+            .rev()
+            .find(|item| item.tool == Tool::Number)
+            .and_then(|item| item.text.parse().ok())
+            .unwrap_or(0)
+    }
+
+    pub fn add_number(&mut self, p: Point, color: u32, width: i32) {
+        let mut item = Annotation::new(Tool::Number, [p], color, width);
+        item.text = Arc::from((self.last_number() + 1).to_string());
+        let mut items = self.current().items.clone();
+        items.push(item);
+        self.commit(items);
+    }
+
+    pub(super) fn set_style(&mut self, style: Option<Style>) -> Result<(), String> {
+        if self.current().style() == style.as_ref() {
+            return Ok(());
+        }
+        let base = self.current().base.clone();
+        let presentation = style.map(|s| Presentation::build(&base, s)).transpose()?;
+        self.push(Snapshot {
+            exported: false,
+            presentation,
+            base,
+            items: self.current().items.clone(),
+        });
+        Ok(())
+    }
+
+    fn replace_base(&mut self, base: Raster, items: Vec<Annotation>) -> Result<(), String> {
+        let presentation = self
+            .current()
+            .style()
+            .cloned()
+            .map(|s| Presentation::build(&base, s))
+            .transpose()?;
+        self.push(Snapshot {
+            exported: false,
+            presentation,
+            base: Rc::new(base),
+            items,
+        });
+        Ok(())
     }
 
     fn push(&mut self, snapshot: Snapshot) {
@@ -464,7 +574,9 @@ impl Document {
         self.history
             .iter()
             .flat_map(|s| {
-                std::iter::once(&s.base).chain(s.items.iter().filter_map(|a| a.pixels.as_ref()))
+                [&s.base, s.display_base()]
+                    .into_iter()
+                    .chain(s.items.iter().filter_map(|a| a.pixels.as_ref()))
             })
             .filter(|pixels| unique.insert(Rc::as_ptr(pixels)))
             .map(|pixels| pixels.bgra().as_raw().capacity())
@@ -486,12 +598,7 @@ impl Document {
         for item in &mut items {
             item.move_by(-region.x, -region.y);
         }
-        self.push(Snapshot {
-            exported: false,
-            base: Rc::new(base),
-            items,
-        });
-        Ok(())
+        self.replace_base(base, items)
     }
 
     pub fn erase(&mut self, region: Area) -> Result<(), String> {
@@ -507,12 +614,7 @@ impl Document {
             row[columns.clone()].fill(0);
         }
         let base = Raster::from_bgra(image).ok_or_else(raster_error)?;
-        self.push(Snapshot {
-            exported: false,
-            base: Rc::new(base),
-            items: self.current().items.clone(),
-        });
-        Ok(())
+        self.replace_base(base, self.current().items.clone())
     }
 
     pub fn transform(
@@ -546,12 +648,7 @@ impl Document {
         }
         let transformed = operation.pixels(self.current().base.bgra());
         let base = Raster::from_bgra(transformed).ok_or_else(raster_error)?;
-        self.push(Snapshot {
-            exported: false,
-            base: Rc::new(base),
-            items,
-        });
-        Ok(())
+        self.replace_base(base, items)
     }
 }
 
@@ -559,6 +656,83 @@ impl Document {
 mod tests {
     use super::*;
     use image::Rgba;
+
+    #[test]
+    fn markers_follow_history_and_continue_after_styling() {
+        assert!(super::super::graphics::initialize());
+        let mut doc = Document::new(RgbaImage::new(128, 64)).unwrap();
+        doc.add_number(point(30., 32.), 0x0088ff, 4);
+        doc.add_number(point(76., 32.), 0x0088ff, 4);
+        assert_eq!(&*doc.current().items[1].text, "2");
+        assert!(doc.current().items[1].hit(point(90., 32.), 0.));
+        assert!(!doc.current().items[1].hit(point(91., 47.), 0.));
+        assert!(doc.undo());
+        assert_eq!(doc.last_number(), 1);
+        assert!(doc.redo());
+        assert_eq!(doc.last_number(), 2);
+        assert!(doc.undo());
+        doc.add_number(point(95., 32.), 0xff0000, 4);
+        assert!(!doc.can_redo());
+        let rendered = super::super::graphics::render(doc.current()).unwrap();
+        assert!(rendered.pixels().any(|p| p.0 == [255, 0, 0, 255]));
+        assert!(rendered.pixels().any(|p| p.0 == [255, 255, 255, 255]));
+        doc.set_style(Some(Style::default())).unwrap();
+        assert!(doc.current().items.len() == 2 && doc.needs_export());
+        doc.add_number(point(62., 32.), 0, 6);
+        assert_eq!(&*doc.current().items[2].text, "3");
+        assert!(doc.undo() && doc.undo());
+        assert_eq!(doc.current().items.len(), 2);
+    }
+
+    #[test]
+    fn changing_style_replaces_frame_and_preserves_source_after_edits() {
+        assert!(super::super::graphics::initialize());
+        let mut doc =
+            Document::new(RgbaImage::from_pixel(240, 140, Rgba([120, 15, 30, 255]))).unwrap();
+        let original = doc.current().base.clone();
+        let first = Style {
+            frame: 1,
+            ..Style::default()
+        };
+        doc.set_style(Some(first.clone())).unwrap();
+        doc.set_exported(true);
+        doc.set_style(Some(first.clone())).unwrap();
+        assert_eq!(doc.len(), 2);
+        assert!(!doc.needs_export());
+        doc.add_number(point(40., 42.), 0xff0000, 4);
+        let second = Style {
+            frame: 4,
+            ratio: 4,
+            padding: 19,
+            ..Style::default()
+        };
+        doc.set_style(Some(second.clone())).unwrap();
+        let content = doc.current().content();
+        let output = super::super::graphics::render(doc.current()).unwrap();
+        assert_eq!(output.width() * 16, output.height() * 9);
+        assert_eq!(
+            output.dimensions(),
+            beautify::apply(&original.rgba(), &second)
+                .unwrap()
+                .dimensions()
+        );
+        assert_eq!(
+            output
+                .get_pixel(content.x as u32 + 30, content.y as u32 + 42)
+                .0,
+            [255, 0, 0, 255]
+        );
+        assert!(Rc::ptr_eq(&original, &doc.current().base));
+        assert!(doc.undo());
+        assert_eq!(doc.current().style(), Some(&first));
+        assert!(doc.redo());
+        doc.crop(Area::new(10., 10., 180., 110.)).unwrap();
+        assert_eq!(doc.current().style(), Some(&second));
+        doc.set_style(None).unwrap();
+        assert_eq!(doc.current().display_base().bgra().dimensions(), (180, 110));
+        assert_eq!(doc.current().items[0].points[0].X, 30.);
+        assert_eq!(doc.last_number(), 1);
+    }
 
     #[test]
     fn export_status_follows_history_not_just_position() {

@@ -179,22 +179,24 @@ thread_local! { static CACHE:RefCell<Vec<(Key,Vec<u32>)>>=const{RefCell::new(Vec
 
 // With a fixed toolbar height, resizing the window only changes the horizontal crop.
 thread_local! { static STRIP:RefCell<Option<(usize,image::RgbImage)>>=const{RefCell::new(None)}; }
+fn illustration(id: usize, variant: usize) -> image::RgbImage {
+    // These bundled illustrations are 8-bit RGB PNGs. Decode straight into the crop source.
+    use image::{ImageDecoder, codecs::png::PngDecoder};
+    let decoder =
+        PngDecoder::new(std::io::Cursor::new(ART[id][variant])).expect("embedded landscape");
+    let (width, height) = decoder.dimensions();
+    let mut pixels = image::RgbImage::new(width, height);
+    decoder
+        .read_image(pixels.as_mut())
+        .expect("embedded RGB pixels");
+    pixels
+}
+
 fn scaled_art(k: Key) -> image::RgbImage {
     use image::imageops::{FilterType::Triangle, crop_imm, resize};
     let (w, h) = (k.w, k.h);
     let wide = w * 10 > h * 39;
-    let decode = |variant: usize| {
-        // These bundled illustrations are 8-bit RGB PNGs. Decode straight into the crop source.
-        use image::{ImageDecoder, codecs::png::PngDecoder};
-        let decoder =
-            PngDecoder::new(std::io::Cursor::new(ART[k.id][variant])).expect("embedded landscape");
-        let (width, height) = decoder.dimensions();
-        let mut pixels = image::RgbImage::new(width, height);
-        decoder
-            .read_image(pixels.as_mut())
-            .expect("embedded RGB pixels");
-        pixels
-    };
+    let decode = |variant: usize| illustration(k.id, variant);
     if k.panel == Some(Panel::Prompt) {
         let source = decode(0);
         // Bleed past the baked-in rounded corners, retaining the right-hand motif.
@@ -276,7 +278,6 @@ fn panorama(k: Key, source: image::RgbImage, rail: bool) -> image::RgbImage {
     let rgb = |c: u32| Rgb([(c >> 16) as u8, (c >> 8) as u8, c as u8]);
     let hex = |p: &Rgb<u8>| u32::from_be_bytes([0, p[0], p[1], p[2]]);
     let mut result = RgbImage::from_pixel(w, h, rgb(k.background));
-    let palette = COLORS[k.id];
     let sky = hex(scaled.get_pixel(width / 6, height / 10));
     let top = k.background;
     let horizon = if rail { k.background } else { sky };
@@ -305,21 +306,110 @@ fn panorama(k: Key, source: image::RgbImage, rail: bool) -> image::RgbImage {
         };
         result.put_pixel(dx as u32, extra + y, pixel);
     }
-    if extra < w / 10 {
-        return result;
+    if extra >= w / 10 {
+        sky_details(&mut result, k.id, extra, rail, None);
     }
-    let season = k.id / 2;
+    result
+}
+
+// Adapt the native wide illustration to the exposed margin, not the full
+// screenshot height. A normal cover crop would hide the scene behind the shot.
+pub(crate) fn screenshot_art(
+    id: usize,
+    width: u32,
+    height: u32,
+    bottom: u32,
+    top: u32,
+    target: (u32, u32),
+) -> image::RgbImage {
+    use image::{
+        Rgb, RgbImage,
+        imageops::{FilterType::Triangle, crop_imm, resize},
+    };
+    let source = illustration(id, 1);
+    let w = target.0.min(2048);
+    let h = target.1.min(2048);
+    let scaled_y = |n: u32| ((n as f32 * h as f32 / height as f32).round() as u32).min(h);
+    let scene_height = (bottom * 11 / 10)
+        .min(width / 3)
+        .max(width.div_ceil(25))
+        .min(height)
+        .max(1);
+    let crop = (source.height() * width / scene_height).clamp(1, source.width());
+    let scene_h = scaled_y(scene_height).max(1);
+    let extra = h - scene_h;
+    let landscape = resize(
+        &*crop_imm(&source, source.width() - crop, 0, crop, source.height()),
+        w,
+        scene_h,
+        Triangle,
+    );
+    let rgb = |c: u32| Rgb([(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+    let sky = landscape.get_pixel(w / 8, 0).0;
+    let horizon = u32::from_be_bytes([0, sky[0], sky[1], sky[2]]);
+    let zenith = blend(
+        COLORS[id][0],
+        COLORS[id][5],
+        if id % 2 == 1 { 28 } else { 88 },
+    );
+    let mut result = RgbImage::new(w, h);
+    for y in 0..extra {
+        let color = rgb(blend(zenith, horizon, 255 * y / extra));
+        for x in 0..w {
+            result.put_pixel(x, y, color);
+        }
+    }
+    let feather = (scene_h / 9).min(extra);
+    for (x, y, pixel) in landscape.enumerate_pixels() {
+        let p = if y < feather {
+            let [r, g, b] = pixel.0;
+            rgb(blend(
+                horizon,
+                u32::from_be_bytes([0, r, g, b]),
+                255 * (y + 1) / feather,
+            ))
+        } else {
+            *pixel
+        };
+        result.put_pixel(x, extra + y, p);
+    }
+    if extra > 0 {
+        sky_details(
+            &mut result,
+            id,
+            extra,
+            false,
+            Some(scaled_y(top).min(extra)),
+        );
+    }
+    result
+}
+
+fn sky_details(
+    result: &mut image::RgbImage,
+    id: usize,
+    extra: u32,
+    rail: bool,
+    visible_top: Option<u32>,
+) {
+    use image::Rgb;
+    let w = result.width();
+    let rgb = |c: u32| Rgb([(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+    let hex = |p: &Rgb<u8>| u32::from_be_bytes([0, p[0], p[1], p[2]]);
+    let palette = COLORS[id];
+    let season = id / 2;
     let scale = w as f32 / if rail { 146. } else { 318. };
     let color = if rail {
         palette[5]
-    } else if k.id % 2 == 1 {
+    } else if id % 2 == 1 {
         0xffebc2
     } else {
         0xffffff
     };
     // Small antialiased ellipses form glints, drifting petals and fireworks.
     let mut oval = |cx: f32, cy: f32, rx: f32, ry: f32, tint: u32, opacity: f32| {
-        let (rx, ry) = ((rx * scale).max(0.6), (ry * scale).max(0.6));
+        let size = visible_top.map_or(scale, |top| scale.min(top.max(12) as f32 / 36.));
+        let (rx, ry) = ((rx * size).max(0.6), (ry * size).max(0.6));
         for y in ((cy - ry - 1.) as u32)..((cy + ry + 2.) as u32).min(extra) {
             for x in ((cx - rx - 1.) as u32)..((cx + rx + 2.) as u32).min(w) {
                 let d = ((x as f32 - cx) / rx).hypot((y as f32 - cy) / ry);
@@ -342,7 +432,7 @@ fn panorama(k: Key, source: image::RgbImage, rail: bool) -> image::RgbImage {
             oval(x, y, 3., 0.8, color, a);
         }
     }
-    if extra as f32 > 52. * scale {
+    if extra as f32 > 52. * scale || visible_top.is_some_and(|t| t >= 8) {
         let groups = (extra as f32 / (112. * scale)).ceil().clamp(1., 8.) as usize;
         for j in 0..groups {
             let t = (j as f32 + 0.5) / groups as f32;
@@ -352,8 +442,24 @@ fn panorama(k: Key, source: image::RgbImage, rail: bool) -> image::RgbImage {
                 } else {
                     [0.71, 0.24, 0.53][j % 3]
                 };
+            let (x, y, scale) = if let Some(top) = visible_top {
+                if j == 0 {
+                    (
+                        w as f32 * 0.12,
+                        top as f32 * 0.48,
+                        scale.min(top as f32 / 47.),
+                    )
+                } else {
+                    (
+                        w as f32 * if j % 2 == 0 { 0.033 } else { 0.967 },
+                        t * extra as f32,
+                        scale * 0.45,
+                    )
+                }
+            } else {
+                (x, t * extra as f32, scale)
+            };
             let scale = scale * [0.8, 1.13, 0.68, 0.94][j % 4];
-            let y = t * extra as f32;
             let a = if rail { 0.18 + t * 0.52 } else { 0.76 };
             match season {
                 0 | 5 => {
@@ -403,7 +509,6 @@ fn panorama(k: Key, source: image::RgbImage, rail: bool) -> image::RgbImage {
             }
         }
     }
-    result
 }
 
 pub fn release_editor_cache() {
