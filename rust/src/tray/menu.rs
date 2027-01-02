@@ -22,6 +22,9 @@ pub(super) const CAPTURE: u32 = 101;
 pub(super) const DELAY_3: u32 = 103;
 pub(super) const DELAY_5: u32 = 105;
 pub(super) const DELAY_10: u32 = 110;
+pub(super) const REPEAT: u32 = 111;
+pub(super) const SCROLL: u32 = 112;
+pub(super) const AUTO_SCROLL: u32 = 113;
 pub(super) const STARTUP: u32 = 201;
 pub(super) const OPEN: u32 = 202;
 pub(super) const CLEAR: u32 = 203;
@@ -430,6 +433,42 @@ pub(super) fn select(
         Some(Icon::Capture),
         null_mut(),
     );
+    let repeat_key = if super::REPEAT_REGISTERED.get() {
+        Trailing::Shortcut("Alt+Shift+X".into())
+    } else {
+        Trailing::None
+    };
+    menu.insert(
+        root,
+        REPEAT,
+        "Chụp lại vùng gần nhất",
+        repeat_key,
+        Some(Icon::Capture),
+        null_mut(),
+    );
+    let scroll = menu.popup();
+    let page_key = if super::PAGE_REGISTERED.get() {
+        Trailing::Shortcut("Alt+Shift+S".into())
+    } else {
+        Trailing::None
+    };
+    menu.insert(
+        scroll,
+        AUTO_SCROLL,
+        "Tự chụp toàn trang",
+        page_key,
+        Some(Icon::Capture),
+        null_mut(),
+    );
+    menu.item(scroll, SCROLL, "Cuộn tay từ vị trí hiện tại", None);
+    menu.insert(
+        root,
+        0,
+        "Chụp cuộn trang",
+        Trailing::None,
+        Some(Icon::Capture),
+        scroll,
+    );
     let delay = menu.popup();
     menu.item(delay, CAPTURE, "Ngay lập tức", Some(Icon::Capture));
     menu.item(delay, DELAY_3, "3 giây", None);
@@ -462,7 +501,8 @@ pub(super) fn select(
         menu.item(recent, 0, "(chưa có ảnh nào)", None);
     } else {
         for (index, path) in files.iter().enumerate() {
-            let label = path
+            let label = crate::settings::history_suggestion(path)
+                .unwrap_or(path)
                 .file_name()
                 .unwrap_or(path.as_os_str())
                 .to_string_lossy();

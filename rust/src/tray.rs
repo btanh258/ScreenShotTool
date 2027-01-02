@@ -22,7 +22,7 @@ use windows_sys::Win32::UI::Controls::Dialogs::{
 };
 use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, MOD_ALT, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_ESCAPE,
+    GetAsyncKeyState, MOD_ALT, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey, VK_ESCAPE,
 };
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -39,6 +39,8 @@ const TRAY_ID: u32 = 1;
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 const CAPTURE_KEY: i32 = 1;
 const CANCEL_KEY: i32 = 2;
+const REPEAT_KEY: i32 = 3;
+const PAGE_KEY: i32 = 4;
 const CAPTURE_TIMER: usize = 1;
 const NOTIFICATION_TIMER: usize = 2;
 const MENU_FRAME_TIMER: usize = 3;
@@ -47,6 +49,7 @@ const SEASON_TIMER: usize = 5;
 const REFRESH_TRAY: u32 = WM_APP + 4;
 
 struct Delay {
+    mode: capture::Mode,
     deadline: Instant,
     escape_registered: bool,
     escape_down: bool,
@@ -64,6 +67,8 @@ thread_local! {
     static ICON_ADDED: Cell<bool> = const { Cell::new(false) };
     static ICON_ATTEMPTS: Cell<u8> = const { Cell::new(0) };
     static READY: Cell<bool> = const { Cell::new(false) };
+    static REPEAT_REGISTERED: Cell<bool> = const { Cell::new(false) };
+    static PAGE_REGISTERED: Cell<bool> = const { Cell::new(false) };
 }
 
 pub(super) fn wide(value: &str) -> Vec<u16> {
@@ -299,9 +304,28 @@ fn register_hotkey(hwnd: HWND) {
     let [value, ..] = shortcut::configured(&config);
     let key = Shortcut::parse(&value, true, false).expect("configured capture shortcut is valid");
     let registered = unsafe {
+        UnregisterHotKey(hwnd, PAGE_KEY);
+        UnregisterHotKey(hwnd, REPEAT_KEY);
         UnregisterHotKey(hwnd, CAPTURE_KEY);
         RegisterHotKey(hwnd, CAPTURE_KEY, key.modifiers | MOD_NOREPEAT, key.key) != 0
     };
+    // A user-configured primary shortcut always takes priority.
+    REPEAT_REGISTERED.set(unsafe {
+        RegisterHotKey(
+            hwnd,
+            REPEAT_KEY,
+            MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
+            u32::from(b'X'),
+        ) != 0
+    });
+    PAGE_REGISTERED.set(unsafe {
+        RegisterHotKey(
+            hwnd,
+            PAGE_KEY,
+            MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
+            u32::from(b'S'),
+        ) != 0
+    });
     menu_capture::configure(registered && key.modifiers & MOD_ALT != 0);
     if !registered && WARNED.with_borrow_mut(|warned| warned.insert(key.text.clone())) {
         balloon(
@@ -319,7 +343,13 @@ pub(crate) fn edit_shortcuts(owner: HWND) {
     let hwnd = WINDOW.get();
     if !hwnd.is_null() {
         menu_capture::configure(false);
-        unsafe { UnregisterHotKey(hwnd, CAPTURE_KEY) };
+        unsafe {
+            UnregisterHotKey(hwnd, CAPTURE_KEY);
+            UnregisterHotKey(hwnd, REPEAT_KEY);
+            UnregisterHotKey(hwnd, PAGE_KEY);
+        };
+        REPEAT_REGISTERED.set(false);
+        PAGE_REGISTERED.set(false);
     }
     dialogs::show(dialogs::Page::Shortcuts, owner);
     if !hwnd.is_null() && unsafe { IsWindow(hwnd) } != 0 {
@@ -408,13 +438,13 @@ fn open_image(owner: HWND, path: &Path) {
 }
 
 fn start_capture(hwnd: HWND, frame: Option<capture::Frame>) {
-    if let Err(error) = capture::start(frame) {
+    if let Err(error) = capture::start(frame, capture::Mode::Select) {
         message(hwnd, "Không thể chụp màn hình", &error);
     }
 }
 
 fn capture_hotkey(hwnd: HWND) {
-    if DELAY.with_borrow(Option::is_some) {
+    if DELAY.with_borrow(Option::is_some) || capture::busy() {
         return;
     }
     let frame = menu_capture::hotkey_frame();
@@ -435,7 +465,11 @@ fn capture_hotkey(hwnd: HWND) {
 }
 
 fn queue_capture(hwnd: HWND, seconds: u64) {
-    if DELAY.with_borrow(Option::is_some) {
+    queue_mode(hwnd, seconds, capture::Mode::Select);
+}
+
+fn queue_mode(hwnd: HWND, seconds: u64, mode: capture::Mode) {
+    if DELAY.with_borrow(Option::is_some) || capture::busy() {
         return;
     }
     if IN_MENU.get() {
@@ -445,6 +479,7 @@ fn queue_capture(hwnd: HWND, seconds: u64) {
     let escape_registered =
         unsafe { RegisterHotKey(hwnd, CANCEL_KEY, MOD_NOREPEAT, u32::from(VK_ESCAPE)) != 0 };
     DELAY.replace(Some(Delay {
+        mode,
         deadline: Instant::now() + Duration::from_millis(delay),
         escape_registered,
         escape_down: unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE)) < 0 },
@@ -477,16 +512,18 @@ fn capture_tick(hwnd: HWND) {
         if !delay.escape_registered {
             let down = unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE)) < 0 };
             if down && !delay.escape_down {
-                return Some(false);
+                return Some(None);
             }
             delay.escape_down = down;
         }
-        (Instant::now() >= delay.deadline).then_some(true)
+        (Instant::now() >= delay.deadline).then_some(Some(delay.mode))
     });
     if let Some(capture_now) = action {
         finish_delay(hwnd);
-        if capture_now {
-            start_capture(hwnd, None);
+        if let Some(mode) = capture_now
+            && let Err(error) = capture::start(None, mode)
+        {
+            message(hwnd, "Không thể chụp màn hình", &error);
         }
     }
 }
@@ -506,6 +543,14 @@ fn show_menu(hwnd: HWND, point: POINT) {
     }
     match command {
         menu::CAPTURE => queue_capture(hwnd, 0),
+        menu::REPEAT => queue_mode(hwnd, 0, capture::Mode::Repeat),
+        menu::SCROLL | menu::AUTO_SCROLL => queue_mode(
+            hwnd,
+            0,
+            capture::Mode::Scroll {
+                auto: command == menu::AUTO_SCROLL,
+            },
+        ),
         menu::DELAY_3 => queue_capture(hwnd, 3),
         menu::DELAY_5 => queue_capture(hwnd, 5),
         menu::DELAY_10 => queue_capture(hwnd, 10),
@@ -602,6 +647,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, command: u32, w: WPARAM, l: LP
         WM_TIMER if w == MENU_FRAME_TIMER => menu_capture::expire(),
         WM_TIMER if w == POPUP_TIMER => menu_capture::popup_tick(),
         WM_DISPLAYCHANGE => {
+            capture::display_changed();
             menu_capture::clear_popup();
             refresh_theme();
         }
@@ -628,14 +674,21 @@ unsafe extern "system" fn window_proc(hwnd: HWND, command: u32, w: WPARAM, l: LP
         }
         ALT_RELEASED => menu_capture::released(),
         WM_HOTKEY if w == CAPTURE_KEY as usize => capture_hotkey(hwnd),
+        WM_HOTKEY if w == REPEAT_KEY as usize => queue_mode(hwnd, 0, capture::Mode::Repeat),
+        WM_HOTKEY if w == PAGE_KEY as usize => {
+            queue_mode(hwnd, 0, capture::Mode::Scroll { auto: true })
+        }
         WM_HOTKEY if w == CANCEL_KEY as usize => finish_delay(hwnd),
         WM_DESTROY => {
+            capture::display_changed();
             editor::flush_preferences();
             menu_capture::configure(false);
             finish_delay(hwnd);
             WINDOW.set(null_mut());
             unsafe {
                 UnregisterHotKey(hwnd, CAPTURE_KEY);
+                UnregisterHotKey(hwnd, REPEAT_KEY);
+                UnregisterHotKey(hwnd, PAGE_KEY);
                 KillTimer(hwnd, NOTIFICATION_TIMER);
                 KillTimer(hwnd, SEASON_TIMER);
                 Shell_NotifyIconW(NIM_DELETE, &notification(hwnd));

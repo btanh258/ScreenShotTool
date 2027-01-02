@@ -31,6 +31,7 @@ pub enum Action {
     Minimize,
     Maximize,
     CloseWindow,
+    Beautify,
     Shortcuts,
     ClosePanel,
     Undo,
@@ -53,7 +54,7 @@ pub const SWATCHES: [u32; 8] = [
     0xff2525, 0xffa600, 0xffed00, 0x00aa00, 0x0088ff, 0xaa00ff, 0, 0xffffff,
 ];
 
-pub const TOOL_HINTS: [&str; 10] = [
+pub const TOOL_HINTS: [&str; 11] = [
     "Ctrl+bấm để chọn nhiều · kéo để quét chọn",
     "Kéo vùng cần giữ · Enter để cắt · Esc để hủy",
     "Kéo vùng cần xóa pixel nền",
@@ -64,6 +65,7 @@ pub const TOOL_HINTS: [&str; 10] = [
     "Kéo từ gốc tới đỉnh · Shift để khóa trục",
     "Bấm để nhập · Enter để lưu · Esc để hủy",
     "Kéo vùng cần làm mờ",
+    "Bấm để đánh số tiếp theo · cuộn để đổi kích thước",
 ];
 
 const ACTIONS: &[Action] = &[
@@ -84,6 +86,8 @@ const ACTIONS: &[Action] = &[
     Action::Tool(Tool::Arrow),
     Action::Tool(Tool::Text),
     Action::Tool(Tool::Blur),
+    Action::Tool(Tool::Number),
+    Action::Beautify,
     Action::Shortcuts,
     Action::ClosePanel,
     Action::Undo,
@@ -125,8 +129,9 @@ const RAIL_PADDING: f32 = 8.0;
 pub const TOOL_ROW_PITCH: f32 = 46.0;
 const EDIT_GROUP_END: f32 = RAIL_PADDING + 3.0 * TOOL_ROW_PITCH;
 const RAIL_GROUP_GAP: f32 = 8.0;
-const SHORTCUT_ROW: f32 =
+const BEAUTIFY_ROW: f32 =
     RAIL_PADDING + TOOL_HINTS.len() as f32 * TOOL_ROW_PITCH + 2.0 * RAIL_GROUP_GAP;
+const SHORTCUT_ROW: f32 = BEAUTIFY_ROW + TOOL_ROW_PITCH;
 const HEADER_BUTTON: f32 = 48.0;
 const PANEL_WIDTH: f32 = 350.0;
 const PANEL_MARGIN: f32 = 14.0;
@@ -155,6 +160,7 @@ fn rail_row(action: Action) -> Option<f32> {
                 },
             )
         }
+        Action::Beautify => Some(BEAUTIFY_ROW),
         Action::Shortcuts => Some(SHORTCUT_ROW),
         _ => None,
     }
@@ -177,6 +183,7 @@ pub fn label(action: Action) -> &'static str {
             Tool::Arrow => "Mũi tên",
             Tool::Text => "Văn bản",
             Tool::Blur => "Làm mờ",
+            Tool::Number => "Đánh số",
         },
         Action::Open => "Mở ảnh",
         Action::Save => "Lưu",
@@ -188,6 +195,7 @@ pub fn label(action: Action) -> &'static str {
         Action::Maximize => "Phóng to / Khôi phục",
         Action::CloseWindow => "Đóng cửa sổ",
         Action::About => "Thông tin và phím tắt",
+        Action::Beautify => "Làm đẹp ảnh",
         Action::Shortcuts => "Phím tắt",
         Action::ClosePanel => "Đóng bảng thuộc tính",
         Action::Undo => "Hoàn tác",
@@ -223,6 +231,10 @@ pub fn label(action: Action) -> &'static str {
 
 fn hint(action: Action) -> String {
     match action {
+        Action::Tool(Tool::Number) => {
+            format!("Đánh số (N) · {}", TOOL_HINTS[Tool::Number as usize])
+        }
+        Action::Beautify => "Làm đẹp ảnh (Ctrl+B) · mẫu nền, khung, tỷ lệ và chữ ký".into(),
         Action::Tool(tool) => format!(
             "{} ({}) · {}",
             label(action),
@@ -253,6 +265,7 @@ fn symbol(action: Action, scene: usize) -> Option<Icon> {
             Tool::Arrow => Icon::Arrow,
             Tool::Text => Icon::Text,
             Tool::Blur => Icon::Blur,
+            Tool::Number => Icon::Number,
         },
         Action::Open => Icon::Open,
         Action::Save => Icon::Save,
@@ -264,6 +277,7 @@ fn symbol(action: Action, scene: usize) -> Option<Icon> {
         Action::Minimize => Icon::Minus,
         Action::Maximize => Icon::Maximize,
         Action::CloseWindow => Icon::Close,
+        Action::Beautify => Icon::Beautify,
         Action::Shortcuts => Icon::Shortcuts,
         Action::ClosePanel => Icon::Close,
         Action::Undo => Icon::Undo,
@@ -1390,7 +1404,7 @@ impl Chrome {
                 }
             }
         }
-        for row in [EDIT_GROUP_END, SHORTCUT_ROW - RAIL_GROUP_GAP] {
+        for row in [EDIT_GROUP_END, BEAUTIFY_ROW - RAIL_GROUP_GAP] {
             let divider = Area::new(
                 15.0 * s,
                 l.rail.y + (row + 2.0) * s - self.rail_scroll as f32,
@@ -1578,7 +1592,7 @@ impl Chrome {
             draw_symbol(dc, icon, box_rect(area), (18. * s).round() as i32, ink, ink);
             return;
         }
-        let on_rail = matches!(action, Action::Tool(_) | Action::Shortcuts);
+        let on_rail = rail_row(action).is_some();
         let utility = matches!(
             action,
             Action::Theme | Action::Inspector | Action::About | Action::ClosePanel

@@ -154,7 +154,7 @@ pub(crate) fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-pub(crate) fn record_png(data: &[u8]) -> Result<PathBuf, String> {
+pub(crate) fn record_png(data: &[u8], name: &str) -> Result<PathBuf, String> {
     let _guard = FILES.lock().map_err(|error| error.to_string())?;
     let folder = directories().0.join("history");
     let mut now = SYSTEMTIME::default();
@@ -163,10 +163,10 @@ pub(crate) fn record_png(data: &[u8]) -> Result<PathBuf, String> {
         "{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}",
         now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds,
     );
-    write_history(&folder, &stamp, data)
+    write_history(&folder, &stamp, data, name)
 }
 
-fn write_history(folder: &Path, stamp: &str, data: &[u8]) -> Result<PathBuf, String> {
+fn write_history(folder: &Path, stamp: &str, data: &[u8], name: &str) -> Result<PathBuf, String> {
     let temporary = TemporaryFile::write(folder, data).map_err(|error| error.to_string())?;
     let mut collision = history_entries(folder)
         .unwrap_or_default()
@@ -175,6 +175,8 @@ fn write_history(folder: &Path, stamp: &str, data: &[u8]) -> Result<PathBuf, Str
             path.file_stem()?
                 .to_str()?
                 .strip_prefix(stamp)?
+                .split("__")
+                .next()?
                 .parse::<usize>()
                 .ok()
         })
@@ -182,7 +184,7 @@ fn write_history(folder: &Path, stamp: &str, data: &[u8]) -> Result<PathBuf, Str
         .and_then(|value| value.checked_add(1))
         .unwrap_or(0);
     let path = loop {
-        let path = folder.join(format!("{stamp}{collision:04}.png"));
+        let path = folder.join(format!("{stamp}{collision:04}__{name}"));
         match move_file(&temporary.0, &path, false) {
             Ok(()) => break path,
             Err(error) if matches!(error.raw_os_error(), Some(code) if code as u32 == ERROR_ALREADY_EXISTS || code as u32 == ERROR_FILE_EXISTS) =>
@@ -200,6 +202,39 @@ fn write_history(folder: &Path, stamp: &str, data: &[u8]) -> Result<PathBuf, Str
     Ok(path)
 }
 
+// Preserve the chronological prefix and collision index even for long scroll
+// sessions. The suffix is the original Save As suggestion, not a window title.
+pub(crate) fn history_suggestion(path: &Path) -> Option<&Path> {
+    let (stamp, suggestion) = path.file_name()?.to_str()?.split_once("__")?;
+    if !valid_stamp(stamp) {
+        return None;
+    }
+    let stem = suggestion
+        .strip_prefix("Screenshot_")?
+        .strip_suffix(".png")?;
+    let (app_date, time) = stem.rsplit_once('_')?;
+    let (app, date) = app_date.rsplit_once('_')?;
+    if app.is_empty()
+        || app.chars().count() > 48
+        || !app
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        || time.len() != 6
+        || !time.bytes().all(|c| c.is_ascii_digit())
+        || date.len() != 10
+        || !date.bytes().enumerate().all(|(i, c)| {
+            if matches!(i, 4 | 7) {
+                c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+    {
+        return None;
+    }
+    Some(Path::new(suggestion))
+}
+
 // Both the original Python client and the native client stamp captures with
 // YYYYMMDD-HHMMSS followed by fractional seconds and an optional collision index.
 fn capture_name(path: &Path) -> bool {
@@ -212,6 +247,10 @@ fn capture_name(path: &Path) -> bool {
     let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
         return false;
     };
+    valid_stamp(stem) || history_suggestion(path).is_some()
+}
+
+fn valid_stamp(stem: &str) -> bool {
     let mut parts = stem.split('-');
     let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
     matches!((parts.next(), parts.next(), parts.next(), parts.next()),
@@ -391,13 +430,25 @@ mod tests {
         let other = folder.0.join("000-my-photo.png");
         fs::write(&other, b"keep").unwrap();
         for _ in 0..21 {
-            write_history(&folder.0, "20261208-170225-532", b"capture").unwrap();
+            write_history(
+                &folder.0,
+                "20261208-170225-532",
+                b"capture",
+                "Screenshot_test_2026-12-08_170225.png",
+            )
+            .unwrap();
         }
         assert_eq!(fs::read(other).unwrap(), b"keep");
         assert_eq!(history_entries(&folder.0).unwrap().len(), 20);
         assert!(capture_name(Path::new("20260318-120000-000.PNG")));
         assert!(capture_name(Path::new("20260318-120000-123456.png")));
         assert!(!capture_name(Path::new("20260318-120000-123-edit.png")));
+        assert!(!capture_name(Path::new(
+            "20260318-120000-123__Screenshot_notes.png"
+        )));
+        let name = "Screenshot_dev_app_2027-01-02_110347.png";
+        let file = format!("20270102-110347-0120000__{name}");
+        assert_eq!(history_suggestion(Path::new(&file)), Some(Path::new(name)));
     }
 
     #[test]
@@ -406,7 +457,15 @@ mod tests {
         let mut paths = Vec::new();
         let stamp = "20261208-170225-532";
         for index in 0..23u8 {
-            paths.push(write_history(&folder.0, stamp, &[index]).unwrap());
+            paths.push(
+                write_history(
+                    &folder.0,
+                    stamp,
+                    &[index],
+                    "Screenshot_test_2026-12-08_170225.png",
+                )
+                .unwrap(),
+            );
         }
         assert_eq!(
             history_entries(&folder.0).unwrap(),

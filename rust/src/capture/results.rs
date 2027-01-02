@@ -30,6 +30,41 @@ const TAB: usize = VK_TAB as usize;
 
 thread_local! {
     static CURRENT_TOAST: Cell<HWND> = const { Cell::new(null_mut()) };
+    static PINS: std::cell::RefCell<Vec<HWND>> = const {std::cell::RefCell::new(Vec::new())};
+}
+
+// Never hide another application's windows. Drop runs on cancel, failed
+// selection, failed startup and normal completion, before showing any result.
+#[derive(Default)]
+pub(super) struct HiddenPins(Vec<HWND>);
+
+impl HiddenPins {
+    pub(super) fn hide() -> Self {
+        let mut hidden = Self::default();
+        for hwnd in PINS.with_borrow(Clone::clone) {
+            if unsafe { IsWindowVisible(hwnd) != 0 && ShowWindow(hwnd, SW_HIDE) != 0 } {
+                hidden.0.push(hwnd);
+            }
+        }
+        if !hidden.0.is_empty() {
+            unsafe {
+                windows_sys::Win32::Graphics::Dwm::DwmFlush();
+            }
+        }
+        hidden
+    }
+}
+
+impl Drop for HiddenPins {
+    fn drop(&mut self) {
+        for &hwnd in &self.0 {
+            if PINS.with_borrow(|pins| pins.contains(&hwnd)) {
+                unsafe {
+                    ShowWindow(hwnd, SW_SHOWNA);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,10 +93,18 @@ impl ToastDrag {
     }
 }
 
+// Once recorded, a long screenshot should not stay resident waiting for a
+// possible click. Keep pixels only when there is no history file to reopen.
+enum ToastImage {
+    Recorded(std::path::PathBuf),
+    Unsaved(RgbaImage),
+}
+
 struct Toast {
+    name: String,
     theme: theme::Theme,
     button_font: HFONT,
-    image: Option<RgbaImage>,
+    image: Option<ToastImage>,
     preview: Surface,
     details: String,
     status: &'static str,
@@ -324,7 +367,7 @@ pub(crate) fn set_toast_enabled(enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn dismiss_toast() {
+pub(super) fn dismiss_toast() {
     let old = CURRENT_TOAST.get();
     if !old.is_null() {
         unsafe { DestroyWindow(old) };
@@ -333,15 +376,17 @@ fn dismiss_toast() {
 
 pub(super) fn notify(
     image: RgbaImage,
+    name: String,
     copied: bool,
     bytes: Option<usize>,
-    saved: bool,
+    recorded: Option<std::path::PathBuf>,
 ) -> Result<(), String> {
     dismiss_toast();
+    let saved = recorded.is_some();
     let config = crate::settings::load();
     // A timed preview must never hold the only copy of an image.
     if !copied && !saved {
-        return crate::editor::rescue_capture(image);
+        return crate::editor::rescue_capture(image, name.into());
     }
     if !toast_enabled(&config) {
         return Ok(());
@@ -385,7 +430,11 @@ pub(super) fn notify(
         (false, false) => "Không thể sao chép hoặc lưu vào lịch sử",
     };
     let toast = Toast {
-        image: Some(image),
+        name,
+        image: Some(match recorded {
+            Some(path) => ToastImage::Recorded(path),
+            None => ToastImage::Unsaved(image),
+        }),
         preview,
         details,
         status,
@@ -702,12 +751,23 @@ fn do_action(window: HWND, action: Action) {
     let image = if action == Action::Close {
         None
     } else {
-        unsafe { state::<Toast>(window).as_mut() }.and_then(|toast| toast.image.take())
+        unsafe { state::<Toast>(window).as_mut() }
+            .and_then(|toast| Some((toast.image.take()?, std::mem::take(&mut toast.name))))
     };
     unsafe { DestroyWindow(window) };
-    let Some(image) = image else { return };
+    let Some((image, name)) = image else { return };
+    let image = match image {
+        ToastImage::Unsaved(image) => image,
+        ToastImage::Recorded(path) => match crate::tray::load_image(&path) {
+            Ok(image) => image,
+            Err(error) => return super::show_error("Không mở được ảnh trong lịch sử", &error),
+        },
+    };
     let (result, title) = match action {
-        Action::Edit => (crate::editor::open(image), "Không thể mở ảnh"),
+        Action::Edit => (
+            crate::editor::open_named(image, Some(name.into())),
+            "Không thể mở ảnh",
+        ),
         Action::Pin => (pin(image), "Không thể ghim ảnh"),
         Action::Close => return,
     };
@@ -799,6 +859,7 @@ pub(super) fn pin(image: RgbaImage) -> Result<(), String> {
             DestroyWindow(window);
             return Err(error);
         }
+        PINS.with_borrow_mut(|pins| pins.push(window));
         ShowWindow(window, SW_SHOW);
         SetForegroundWindow(window);
         UpdateWindow(window);
@@ -921,6 +982,7 @@ unsafe extern "system" fn pin_proc(
             0
         }
         WM_NCDESTROY => unsafe {
+            PINS.with_borrow_mut(|pins| pins.retain(|&hwnd| hwnd != window));
             detach::<Pin>(window);
             DefWindowProcW(window, message, wparam, lparam)
         },
@@ -931,6 +993,46 @@ unsafe extern "system" fn pin_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hiding_pins_restores_only_previously_visible_live_windows() {
+        let class = w!("ScreenShotTool.Tests.PinGuard");
+        register(class, Some(DefWindowProcW), IDC_ARROW, 0);
+        unsafe {
+            let make = || {
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    class,
+                    null(),
+                    WS_POPUP,
+                    -30000,
+                    -30000,
+                    2,
+                    2,
+                    null_mut(),
+                    null_mut(),
+                    windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(null()),
+                    null(),
+                )
+            };
+            let [pin, hidden, other] = [make(), make(), make()];
+            assert!(!pin.is_null() && !other.is_null() && !hidden.is_null());
+            PINS.with_borrow_mut(|pins| pins.extend([pin, hidden]));
+            ShowWindow(pin, SW_SHOWNA);
+            ShowWindow(other, SW_SHOWNA);
+            {
+                let _guard = HiddenPins::hide();
+                assert_eq!(IsWindowVisible(pin), 0);
+                assert_ne!(IsWindowVisible(other), 0);
+            }
+            assert_ne!(IsWindowVisible(pin), 0);
+            assert_eq!(IsWindowVisible(hidden), 0);
+            PINS.with_borrow_mut(Vec::clear);
+            for hwnd in [pin, hidden, other] {
+                DestroyWindow(hwnd);
+            }
+        }
+    }
 
     #[test]
     fn capture_toast_is_enabled_unless_explicitly_disabled() {
